@@ -1617,26 +1617,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                     />
                   </View>
 
-                  <View ref={bindStep('magimai')} onLayout={recordStepY('magimai')}>
-                    <Input
-                      ref={magimaiRef}
-                      label={t('loan.processingFees') || 'Processing fees'}
-                      value={magimaiAmount}
-                      onChangeText={(text) => {
-                        setMagimaiAmount(text);
-                        if (errors.magimaiAmount) setErrors((prev) => ({ ...prev, magimaiAmount: null }));
-                      }}
-                      onFocus={handleFieldFocus('magimai', magimaiRef)}
-                      placeholder={language === 'en' ? 'Enter amount' : 'தொகையை உள்ளிடவும்'}
-                      keyboardType="decimal-pad"
-                      error={errors.magimaiAmount}
-                      required
-                      returnKeyType="next"
-                      blurOnSubmit={false}
-                      submitBehavior="submit"
-                      onSubmitEditing={() => goToNextFrom('magimai')}
-                    />
-                  </View>
+                  
 
                   <View ref={bindStep('aathayam')} onLayout={recordStepY('aathayam')}>
                     <Input
@@ -1658,7 +1639,27 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                       onSubmitEditing={() => goToNextFrom('aathayam')}
                     />
                   </View>
-
+                  <View ref={bindStep('magimai')} onLayout={recordStepY('magimai')}>
+                    <Input
+                      ref={magimaiRef}
+                      label={t('loan.processingFees') || 'Processing fees'}
+                      value={magimaiAmount}
+                      onChangeText={(text) => {
+                        setMagimaiAmount(text);
+                        if (errors.magimaiAmount) setErrors((prev) => ({ ...prev, magimaiAmount: null }));
+                      }}
+                      onFocus={handleFieldFocus('magimai', magimaiRef)}
+                      placeholder={language === 'en' ? 'Enter amount' : 'தொகையை உள்ளிடவும்'}
+                      keyboardType="decimal-pad"
+                      error={errors.magimaiAmount}
+                      required
+                      returnKeyType="next"
+                      blurOnSubmit={false}
+                      submitBehavior="submit"
+                      onSubmitEditing={() => goToNextFrom('magimai')}
+                    />
+                  </View>
+                  
                   <View onLayout={recordStepY('customerPhoto')}>
                     {renderImageSection(t('customer.customerPhoto'), customerPhoto, 'customer', 'customerPhoto', true)}
                   </View>
