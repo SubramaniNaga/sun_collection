@@ -22,6 +22,7 @@ import { COLORS, SIZES } from '../../constants/theme';
 import { DEBOUNCE_MS_DEFAULT } from '../../hooks/useDebouncedValue';
 import { useLanguage } from '../../store/LanguageContext';
 import { getApiErrorMessage, showError, showSuccess } from '../../utils/alertService';
+import { clampAmountAgainstLimit, exceedsAmountLimit, formatCurrency } from '../../utils/amountFormatters';
 import { guardAttendanceGatedEntry } from '../../utils/attendanceEntryGate';
 import { getRegisterDayNameFromDate } from '../../utils/dateFormatter';
 import { pickFromCamera, pickFromLibrary } from '../../utils/imagePickerHelper';
@@ -51,6 +52,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
     setLoanAmount('');
     setAathayamAmount('');
     setMagimaiAmount('');
+    setAadharImage(null);
     setCustomerPhoto(null);
     setAddressProof(null);
     setErrors({});
@@ -710,6 +712,8 @@ const CustomerWithLoanScreen = ({ navigation }) => {
       const aathayamParsed = parseNonNegativeAmount(aathayamAmount);
       if (!aathayamParsed.ok && aathayamParsed.reason === 'invalid') {
         newErrors.aathayamAmount = t('customer.amountInvalidNonNegative');
+      } else if (exceedsAmountLimit(aathayamAmount, loanAmount)) {
+        newErrors.aathayamAmount = t('validation.amountExceed', { max: formatCurrency(loanAmount) });
       }
     }
     if (!String(magimaiAmount ?? '').trim()) {
@@ -718,6 +722,8 @@ const CustomerWithLoanScreen = ({ navigation }) => {
       const magimaiParsed = parseNonNegativeAmount(magimaiAmount);
       if (!magimaiParsed.ok && magimaiParsed.reason === 'invalid') {
         newErrors.magimaiAmount = t('customer.amountInvalidNonNegative');
+      } else if (exceedsAmountLimit(magimaiAmount, loanAmount)) {
+        newErrors.magimaiAmount = t('validation.amountExceed', { max: formatCurrency(loanAmount) });
       }
     }
     if (!loanTypeId) newErrors.loanTypeId = t('customer.loanTypeRequired');
@@ -752,16 +758,34 @@ const CustomerWithLoanScreen = ({ navigation }) => {
     return true;
   };
 
+  const handleFeeAmountChange = (setter, errorKey) => (text) => {
+    const { value, exceeded, limit } = clampAmountAgainstLimit(text, loanAmount);
+    setter(value);
+    setErrors((prev) => ({
+      ...prev,
+      [errorKey]: exceeded ? t('validation.amountExceed', { max: formatCurrency(limit) }) : null,
+    }));
+  };
+
   const validateExistingLoanForm = () => {
     const newErrors = {};
     if (!loanAmount.trim() || parseFloat(loanAmount) <= 0) newErrors.loanAmount = t('customer.loanAmountRequired');
-    if (!String(magimaiAmount ?? '').trim()) newErrors.magimaiAmount = t('customer.amountInvalidNonNegative') || 'Required';
-    if (!String(aathayamAmount ?? '').trim()) newErrors.aathayamAmount = t('customer.amountInvalidNonNegative') || 'Required';
+    if (!String(magimaiAmount ?? '').trim()) {
+      newErrors.magimaiAmount = t('customer.amountInvalidNonNegative') || 'Required';
+    } else if (exceedsAmountLimit(magimaiAmount, loanAmount)) {
+      newErrors.magimaiAmount = t('validation.amountExceed', { max: formatCurrency(loanAmount) });
+    }
+    if (!String(aathayamAmount ?? '').trim()) {
+      newErrors.aathayamAmount = t('customer.amountInvalidNonNegative') || 'Required';
+    } else if (exceedsAmountLimit(aathayamAmount, loanAmount)) {
+      newErrors.aathayamAmount = t('validation.amountExceed', { max: formatCurrency(loanAmount) });
+    }
     if (!loanTypeId) newErrors.loanTypeId = t('customer.loanTypeRequired');
     if (isWeeklyLoanType && !registerDay) {
       newErrors.registerDay = t('customer.registerDayRequired');
     }
     if (!loanPeriod.trim() || parseInt(loanPeriod, 10) <= 0) newErrors.loanPeriod = t('customer.loanPeriodRequired');
+    if (!aadharImage) newErrors.aadharImage = t('customer.imageRequired');
     if (!customerPhoto) newErrors.customerPhoto = t('customer.imageRequired');
     if (!addressProof) newErrors.addressProof = t('customer.imageRequired');
     setErrors((prev) => ({ ...prev, ...newErrors }));
@@ -915,6 +939,14 @@ const CustomerWithLoanScreen = ({ navigation }) => {
 
         }
 
+        if (aadharImage) {
+          const name = getFileName(aadharImage.uri, 'aadhar_image.png');
+          formData.append('aadhar_image', {
+            uri: aadharImage.uri,
+            name,
+            type: getImageType(aadharImage.uri, name),
+          });
+        }
         if (customerPhoto) {
           const name = getFileName(customerPhoto.uri, 'customer_photo.png');
           formData.append('customer_photo', {
@@ -944,6 +976,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
             register_day: isWeeklyLoanType && registerDay ? String(registerDay) : null,
           },
           files: {
+            aadhar_image: aadharImage ? getFileName(aadharImage.uri, 'aadhar_image.png') : null,
             customer_photo: customerPhoto ? getFileName(customerPhoto.uri, 'customer_photo.png') : null,
             address_proof: addressProof ? getFileName(addressProof.uri, 'address_proof.png') : null,
           },
@@ -1384,10 +1417,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                   ref={aathayamRef}
                   label={t('customer.aathayam')}
                   value={aathayamAmount}
-                  onChangeText={(text) => {
-                    setAathayamAmount(text);
-                    if (errors.aathayamAmount) setErrors((prev) => ({ ...prev, aathayamAmount: null }));
-                  }}
+                  onChangeText={handleFeeAmountChange(setAathayamAmount, 'aathayamAmount')}
                   onFocus={handleFieldFocus('aathayam', aathayamRef)}
                   placeholder={language === 'en' ? 'Enter amount' : 'தொகையை உள்ளிடவும்'}
                   placeholderTextColor={COLORS.text.tertiary}
@@ -1406,10 +1436,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                   ref={magimaiRef}
                   label={t('customer.magimai')}
                   value={magimaiAmount}
-                  onChangeText={(text) => {
-                    setMagimaiAmount(text);
-                    if (errors.magimaiAmount) setErrors((prev) => ({ ...prev, magimaiAmount: null }));
-                  }}
+                  onChangeText={handleFeeAmountChange(setMagimaiAmount, 'magimaiAmount')}
                   onFocus={handleFieldFocus('magimai', magimaiRef)}
                   placeholder={language === 'en' ? 'Enter amount' : 'தொகையை உள்ளிடவும்'}
                   placeholderTextColor={COLORS.text.tertiary}
@@ -1624,10 +1651,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                       ref={aathayamRef}
                       label={t('loan.interestAmount') || 'Interest amount'}
                       value={aathayamAmount}
-                      onChangeText={(text) => {
-                        setAathayamAmount(text);
-                        if (errors.aathayamAmount) setErrors((prev) => ({ ...prev, aathayamAmount: null }));
-                      }}
+                      onChangeText={handleFeeAmountChange(setAathayamAmount, 'aathayamAmount')}
                       onFocus={handleFieldFocus('aathayam', aathayamRef)}
                       placeholder={language === 'en' ? 'Enter amount' : 'தொகையை உள்ளிடவும்'}
                       keyboardType="decimal-pad"
@@ -1644,10 +1668,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                       ref={magimaiRef}
                       label={t('loan.processingFees') || 'Processing fees'}
                       value={magimaiAmount}
-                      onChangeText={(text) => {
-                        setMagimaiAmount(text);
-                        if (errors.magimaiAmount) setErrors((prev) => ({ ...prev, magimaiAmount: null }));
-                      }}
+                      onChangeText={handleFeeAmountChange(setMagimaiAmount, 'magimaiAmount')}
                       onFocus={handleFieldFocus('magimai', magimaiRef)}
                       placeholder={language === 'en' ? 'Enter amount' : 'தொகையை உள்ளிடவும்'}
                       keyboardType="decimal-pad"
@@ -1660,6 +1681,9 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                     />
                   </View>
                   
+                  <View onLayout={recordStepY('aadhar')}>
+                    {renderImageSection(t('customer.aadharImage'), aadharImage, 'aadhar', 'aadharImage', true)}
+                  </View>
                   <View onLayout={recordStepY('customerPhoto')}>
                     {renderImageSection(t('customer.customerPhoto'), customerPhoto, 'customer', 'customerPhoto', true)}
                   </View>

@@ -23,10 +23,15 @@ import {
 } from "react-native-safe-area-context";
 import { getImageUrl } from "../../api/apiClient";
 import { apiServices } from "../../api/services/apiServices";
+import AadharImageField from "../../components/common/AadharImageField";
 import Header from "../../components/common/Header";
 import VoiceMicButton from "../../components/common/VoiceMicButton";
 import { COLORS, SIZES } from "../../constants/theme";
 import { useLanguage } from "../../store/LanguageContext";
+import {
+  buildPaymentFormDataWithAadhar,
+  useAadharCheck,
+} from "../../utils/aadharCollectionHelper";
 import {
   getApiErrorMessage,
   showError,
@@ -62,6 +67,16 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
   const [currentLocation, setCurrentLocation] = useState(null);
   const [locationLoading, setLocationLoading] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [amountError, setAmountError] = useState("");
+  const [aadharError, setAadharError] = useState("");
+  const {
+    aadharPresent,
+    aadharCheckLoading,
+    aadharCheckError,
+    aadharImage,
+    setAadharImage,
+    checkAadharStatus,
+  } = useAadharCheck();
 
   // Form state
   const [formData, setFormData] = useState({
@@ -109,6 +124,13 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
     }
   }, [navigation, t]);
 
+  // Check loan details Aadhar presence when NIP collection form opens
+  useEffect(() => {
+    const loanId = loan?.id ?? loan?.loanId;
+    setAadharError("");
+    void checkAadharStatus(loanId);
+  }, [loan?.id, loan?.loanId, checkAadharStatus]);
+
   const getCurrentLocation = async () => {
     try {
       setLocationLoading(true);
@@ -151,6 +173,26 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
     }));
   };
 
+  /** Clamp entered NIP amount paid to balance_amount when exceeded, matching Collection/Edai Varavu. */
+  const handleAmountPaidChange = (value) => {
+    const digitsOnly = String(value ?? "").replace(/[^0-9]/g, "");
+    const balanceAmount = parseFloat(formData.balance_amount) || 0;
+
+    if (digitsOnly) {
+      const enteredAmount = parseFloat(digitsOnly);
+      if (!Number.isNaN(enteredAmount) && enteredAmount > balanceAmount) {
+        handleInputChange("amount_paid", formatAmountPlain(balanceAmount) || "0");
+        setAmountError(
+          `${t("collection.amountCannotExceed")} (${formatCurrency(balanceAmount)})`,
+        );
+        return;
+      }
+    }
+
+    handleInputChange("amount_paid", digitsOnly);
+    if (amountError) setAmountError("");
+  };
+
   const handlePaymentTypeSelect = (type) => {
     setFormData((prev) => ({
       ...prev,
@@ -160,14 +202,21 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
 
   const isFormComplete = useMemo(() => {
     const amount = parseFloat(formData.amount_paid);
+    const balanceAmount = parseFloat(formData.balance_amount) || 0;
+    const aadharSatisfied =
+      !aadharCheckLoading &&
+      !aadharCheckError &&
+      (aadharPresent === true || (aadharPresent === false && Boolean(aadharImage)));
     return (
       Boolean(formData.nip_date) &&
       !Number.isNaN(amount) &&
       amount > 0 &&
+      amount <= balanceAmount &&
       Boolean(formData.payment_type) &&
-      formData.notes.trim().length > 0
+      formData.notes.trim().length > 0 &&
+      aadharSatisfied
     );
-  }, [formData]);
+  }, [formData, aadharCheckLoading, aadharCheckError, aadharPresent, aadharImage]);
 
   const renderRequiredLabel = (label) => (
     <Text style={styles.formLabel}>
@@ -177,13 +226,37 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
   );
 
   const validateForm = () => {
-    if (!formData.amount_paid || parseFloat(formData.amount_paid) <= 0) {
+    const amount = parseFloat(formData.amount_paid);
+    const balanceAmount = parseFloat(formData.balance_amount) || 0;
+    if (!formData.amount_paid || Number.isNaN(amount) || amount <= 0) {
       showError("Validation Error", "Please enter a valid amount paid");
+      return false;
+    }
+
+    if (amount > balanceAmount) {
+      const msg = `${t("collection.collectedAmountExceed")} (${formatCurrency(balanceAmount)})`;
+      setAmountError(msg);
+      showError("Validation Error", msg);
       return false;
     }
 
     if (!formData.notes.trim()) {
       showError("Validation Error", "Please enter notes for this collection");
+      return false;
+    }
+
+    if (aadharCheckLoading) {
+      return false;
+    }
+
+    if (aadharCheckError) {
+      showError(t("common.error"), aadharCheckError);
+      return false;
+    }
+
+    if (aadharPresent === false && !aadharImage) {
+      setAadharError(t("customer.imageRequired"));
+      showError(t("common.error"), t("customer.imageRequired"));
       return false;
     }
 
@@ -218,9 +291,14 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
         status: 1, // Default status
       };
 
+      const requestBody =
+        aadharPresent === false
+          ? buildPaymentFormDataWithAadhar(payload, aadharImage)
+          : payload;
+
       console.log("Submitting NIP collection:", payload);
 
-      const response = await apiServices.loan.createNIPCollection(payload);
+      const response = await apiServices.loan.createNIPCollection(requestBody);
       throwIfApiFailed(response, t("nip.failedToSubmit"));
 
       showSuccess(t("common.success"), response?.message || t("nip.createdSuccess"));
@@ -384,7 +462,7 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
             placeholder={t("nip.enterAmountPaid")}
             placeholderTextColor={COLORS.text.tertiary}
             value={formData.amount_paid}
-            onChangeText={(value) => handleInputChange("amount_paid", value)}
+            onChangeText={handleAmountPaidChange}
             keyboardType="numeric"
             returnKeyType="next"
             blurOnSubmit={false}
@@ -393,9 +471,12 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
           />
           <VoiceMicButton
             value={formData.amount_paid}
-            onChangeText={(value) => handleInputChange("amount_paid", value)}
+            onChangeText={handleAmountPaidChange}
           />
         </View>
+        {amountError ? (
+          <Text style={styles.errorTextSmall}>{amountError}</Text>
+        ) : null}
       </View>
 
       {/* Balance Amount */}
@@ -474,6 +555,19 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
           />
         </View>
       </View>
+
+      <AadharImageField
+        aadharPresent={aadharPresent}
+        checking={aadharCheckLoading}
+        checkError={aadharCheckError}
+        value={aadharImage}
+        onChange={(img) => {
+          setAadharImage(img);
+          if (aadharError) setAadharError("");
+        }}
+        error={aadharError}
+        disabled={submitting}
+      />
 
       {/* Location Status */}
       {/* <View style={styles.formRow}>
@@ -769,6 +863,11 @@ const styles = StyleSheet.create({
   },
   voiceFieldInput: {
     flex: 1,
+  },
+  errorTextSmall: {
+    fontSize: SIZES.body4,
+    color: COLORS.error,
+    marginTop: 4,
   },
   textInput: {
     borderWidth: 1,

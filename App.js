@@ -1,4 +1,5 @@
 import './src/utils/installAppLogger';
+import '@react-native-firebase/crashlytics';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
@@ -88,3 +89,4 @@ export default function App() {
     </LanguageProvider>
   );
 }
+

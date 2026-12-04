@@ -23,6 +23,7 @@ import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getImageUrl } from '../../api/apiClient';
 import { apiServices } from '../../api/services/apiServices';
+import AadharImageField from '../../components/common/AadharImageField';
 import FormPicker from '../../components/common/FormPicker';
 import Header from '../../components/common/Header';
 import Input from '../../components/common/Input';
@@ -33,8 +34,9 @@ import { COLORS, SIZES } from '../../constants/theme';
 import { DEBOUNCE_MS_DEFAULT, useDebouncedValue } from '../../hooks/useDebouncedValue';
 import Collection from '../../models/Collection';
 import { useLanguage } from '../../store/LanguageContext';
+import { buildPaymentFormDataWithAadhar, useAadharCheck } from '../../utils/aadharCollectionHelper';
 import { getApiErrorMessage, showAlert, showError, showErrorWithRetry, showInfo, showSuccess, throwIfApiFailed } from '../../utils/alertService';
-import { formatAmountPlain, formatCurrency } from '../../utils/amountFormatters';
+import { clampAmountAgainstLimit, exceedsAmountLimit, formatAmountPlain, formatCurrency } from '../../utils/amountFormatters';
 import { guardAttendanceGatedEntry } from '../../utils/attendanceEntryGate';
 import { getRegisterDayNameFromDate } from '../../utils/dateFormatter';
 import { safeGoBack } from '../../utils/navigationHelpers';
@@ -209,6 +211,15 @@ const IntermediateIncomeScreen = ({ navigation }) => {
   const navOpenedRef = useRef(null);
   const [paymentErrors, setPaymentErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const {
+    aadharPresent,
+    aadharCheckLoading,
+    aadharCheckError,
+    aadharImage,
+    setAadharImage,
+    checkAadharStatus,
+    resetAadharState,
+  } = useAadharCheck();
   const [paymentKeyboardHeight, setPaymentKeyboardHeight] = useState(0);
   const lastKeyboardHeightRef = useRef(KEYBOARD_FALLBACK_HEIGHT);
   const [photoModalVisible, setPhotoModalVisible] = useState(false);
@@ -417,6 +428,7 @@ const IntermediateIncomeScreen = ({ navigation }) => {
     setRemarks('');
     setPaymentErrors({});
     setShowPaymentModal(true);
+    void checkAadharStatus(collection?.loanId);
   };
 
   const handleItemPress = (item) => {
@@ -447,6 +459,7 @@ const IntermediateIncomeScreen = ({ navigation }) => {
     setCollectedAmount('');
     setRemarks('');
     setPaymentErrors({});
+    resetAadharState();
   };
 
   useEffect(() => {
@@ -507,6 +520,14 @@ const IntermediateIncomeScreen = ({ navigation }) => {
         }
       }
     }
+    if (aadharCheckLoading) {
+      errors.aadharImage = t('common.loading');
+    } else if (aadharCheckError) {
+      errors.aadharImage = aadharCheckError;
+    } else if (aadharPresent === false && !aadharImage) {
+      errors.aadharImage = t('customer.imageRequired');
+    }
+
     setPaymentErrors(errors);
     return Object.keys(errors).length === 0;
   };
@@ -636,7 +657,12 @@ const IntermediateIncomeScreen = ({ navigation }) => {
         payload.notes = remarks.trim();
       }
 
-      const paymentRes = await apiServices.collection.updateAmount(selectedCollection.id, payload);
+      const requestBody =
+        aadharPresent === false
+          ? buildPaymentFormDataWithAadhar(payload, aadharImage)
+          : payload;
+
+      const paymentRes = await apiServices.collection.updateAmount(selectedCollection.id, requestBody);
       console.log('📋 IntermediateIncome: updateAmount FULL response:');
       console.log(JSON.stringify(paymentRes, null, 2));
       handleClosePaymentModal();
@@ -666,6 +692,15 @@ const IntermediateIncomeScreen = ({ navigation }) => {
     fetchList(1, false, true);
   };
 
+  const handleRenewalFeeChange = (setter, errorKey) => (text) => {
+    const { value, exceeded, limit } = clampAmountAgainstLimit(text, loanAmount);
+    setter(value);
+    setRenewalErrors((prev) => ({
+      ...prev,
+      [errorKey]: exceeded ? t('validation.amountExceed', { max: formatCurrency(limit) }) : null,
+    }));
+  };
+
   const validateRenewalForm = () => {
     const errors = {};
     if (!loanTypeId) errors.loanTypeId = t('customer.selectLoanType');
@@ -675,8 +710,16 @@ const IntermediateIncomeScreen = ({ navigation }) => {
     if (!String(loanPeriod).trim() || Number(loanPeriod) <= 0) {
       errors.loanPeriod = t('customer.loanPeriodRequired');
     }
-    if (String(aathayamAmount).trim() === '') errors.aathayamAmount = t('customer.aathayamRequired');
-    if (String(magimaiAmount).trim() === '') errors.magimaiAmount = t('customer.magimaiRequired');
+    if (String(aathayamAmount).trim() === '') {
+      errors.aathayamAmount = t('customer.aathayamRequired');
+    } else if (exceedsAmountLimit(aathayamAmount, loanAmount)) {
+      errors.aathayamAmount = t('validation.amountExceed', { max: formatCurrency(loanAmount) });
+    }
+    if (String(magimaiAmount).trim() === '') {
+      errors.magimaiAmount = t('customer.magimaiRequired');
+    } else if (exceedsAmountLimit(magimaiAmount, loanAmount)) {
+      errors.magimaiAmount = t('validation.amountExceed', { max: formatCurrency(loanAmount) });
+    }
     if (isWeeklyLoanType && !renewalDay) errors.renewalDay = t('customer.registerDay');
     setRenewalErrors(errors);
     return Object.keys(errors).length === 0;
@@ -837,7 +880,10 @@ const IntermediateIncomeScreen = ({ navigation }) => {
               setLoanTypeId(value);
               if (navOpenedRef.current === 'loanType') {
                 navOpenedRef.current = null;
-                setTimeout(() => loanAmountRef.current?.focus(), 300);
+                setTimeout(
+                  () => (isLoanPeriodDisabled ? loanAmountRef : loanPeriodRef).current?.focus(),
+                  300
+                );
               }
             }}
             items={loanTypeOptions}
@@ -854,20 +900,6 @@ const IntermediateIncomeScreen = ({ navigation }) => {
             }}
           />
           <Input
-            ref={loanAmountRef}
-            label={t('customer.loanAmount')}
-            value={loanAmount}
-            onChangeText={setLoanAmount}
-            placeholder={t('customer.enterLoanAmount')}
-            keyboardType="numeric"
-            error={renewalErrors.loanAmount}
-            required
-            returnKeyType="next"
-            blurOnSubmit={false}
-            submitBehavior="submit"
-            onSubmitEditing={() => loanPeriodRef.current?.focus()}
-          />
-          <Input
             ref={loanPeriodRef}
             label={`${t('customer.loanPeriod')} (${periodUnit})`}
             value={loanPeriod}
@@ -880,13 +912,27 @@ const IntermediateIncomeScreen = ({ navigation }) => {
             returnKeyType="next"
             blurOnSubmit={false}
             submitBehavior="submit"
+            onSubmitEditing={() => loanAmountRef.current?.focus()}
+          />
+          <Input
+            ref={loanAmountRef}
+            label={t('customer.loanAmount')}
+            value={loanAmount}
+            onChangeText={setLoanAmount}
+            placeholder={t('customer.enterLoanAmount')}
+            keyboardType="numeric"
+            error={renewalErrors.loanAmount}
+            required
+            returnKeyType="next"
+            blurOnSubmit={false}
+            submitBehavior="submit"
             onSubmitEditing={() => aathayamRef.current?.focus()}
           />
           <Input
             ref={aathayamRef}
             label={t('customer.aathayam')}
             value={aathayamAmount}
-            onChangeText={setAathayamAmount}
+            onChangeText={handleRenewalFeeChange(setAathayamAmount, 'aathayamAmount')}
             placeholder={language === 'en' ? 'Enter amount' : t('collection.enterAmount')}
             keyboardType="decimal-pad"
             error={renewalErrors.aathayamAmount}
@@ -900,7 +946,7 @@ const IntermediateIncomeScreen = ({ navigation }) => {
             ref={magimaiRef}
             label={t('customer.magimai')}
             value={magimaiAmount}
-            onChangeText={setMagimaiAmount}
+            onChangeText={handleRenewalFeeChange(setMagimaiAmount, 'magimaiAmount')}
             placeholder={language === 'en' ? 'Enter amount' : t('collection.enterAmount')}
             keyboardType="decimal-pad"
             error={renewalErrors.magimaiAmount}
@@ -1232,6 +1278,20 @@ const IntermediateIncomeScreen = ({ navigation }) => {
                       <VoiceMicButton value={remarks} onChangeText={setRemarks} />
                     </View>
                   </View>
+                  <AadharImageField
+                    aadharPresent={aadharPresent}
+                    checking={aadharCheckLoading}
+                    checkError={aadharCheckError}
+                    value={aadharImage}
+                    onChange={(img) => {
+                      setAadharImage(img);
+                      if (paymentErrors.aadharImage) {
+                        setPaymentErrors((prev) => ({ ...prev, aadharImage: '' }));
+                      }
+                    }}
+                    error={paymentErrors.aadharImage}
+                    disabled={isSubmitting}
+                  />
                   <View style={styles.submitButtonInScroll}>
                     <TouchableOpacity
                       style={[styles.submitButton, isSubmitting && styles.submitButtonDisabled]}

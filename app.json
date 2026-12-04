@@ -100,7 +100,9 @@
         {
           "microphonePermission": "Allow SunCollection to use the microphone for voice-to-text input."
         }
-      ]
+      ],
+      "@react-native-firebase/app",
+      "@react-native-firebase/crashlytics"
     ],
     "experiments": {
       "typedRoutes": true,

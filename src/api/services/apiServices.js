@@ -17,6 +17,50 @@ import ENDPOINTS from "../endpoints";
 
 const unpaidCollectionsInflight = new Map();
 
+const isFormDataPayload = (payload) =>
+  typeof FormData !== "undefined" && payload instanceof FormData;
+
+/**
+ * Send a multipart FormData request using fetch so React Native generates the boundary header.
+ */
+const sendFormDataRequest = async (method, path, formData, timeoutMs = 30000) => {
+  const baseURL = apiClient.defaults?.baseURL || "";
+  const fullUrl = `${baseURL}${path}`;
+  const token = await AsyncStorage.getItem("authToken");
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  console.log(`📤 API REQUEST [${method}][multipart]`, fullUrl);
+
+  try {
+    const response = await fetch(fullUrl, {
+      method,
+      headers: {
+        ...(token && { Authorization: `Bearer ${token}` }),
+      },
+      body: formData,
+      signal: controller.signal,
+    });
+    const data = await response.json().catch(() => ({}));
+    console.log(
+      `📥 API RESPONSE [${method}][multipart]`,
+      path,
+      "| Status:",
+      response.status,
+      "| Data:",
+      JSON.stringify(data, null, 2),
+    );
+    if (!response.ok) {
+      const err = new Error(data?.message || `HTTP ${response.status}`);
+      err.response = { status: response.status, data };
+      throw err;
+    }
+    return data;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+};
+
 // Helper function to read and format line_id and branch_id for API calls
 const getLineAndBranchIds = async () => {
   try {
@@ -375,12 +419,26 @@ export const apiServices = {
       userid,
       device_id,
     }) => {
+      const storedDeviceId = await AsyncStorage.getItem("deviceId");
+      const resolvedDeviceId =
+        (device_id != null && String(device_id).trim()) ||
+        (storedDeviceId && String(storedDeviceId).trim()) ||
+        (await getDeviceId());
+
       const body = {
         current_password: currentPassword,
         new_password: newPassword,
         userid: String(userid),
-        device_id: String(device_id),
+        device_id: String(resolvedDeviceId),
       };
+      console.log(
+        "🔐 API: changePassword - POST",
+        ENDPOINTS.AUTH.CHANGE_PASSWORD,
+        "| userid:",
+        body.userid,
+        "| device_id:",
+        body.device_id,
+      );
       const response = await apiClient.post(
         ENDPOINTS.AUTH.CHANGE_PASSWORD,
         body,
@@ -716,14 +774,19 @@ export const apiServices = {
       }
     },
 
-    getLoanDetails: async (loanId) => {
+    getLoanDetails: async (loanId, options = {}) => {
       try {
         console.log(
           "💰 API: getLoanDetails - GET",
           ENDPOINTS.LOAN.DETAILS(loanId),
         );
-        const response = await apiClient.get(ENDPOINTS.LOAN.DETAILS(loanId));
-        console.log("💰 API: getLoanDetails - Response success");
+        const response = await apiClient.get(ENDPOINTS.LOAN.DETAILS(loanId), {
+          skipGlobalLoader: Boolean(options.skipGlobalLoader),
+        });
+        console.log(
+          "💰 API: getLoanDetails - Response:",
+          JSON.stringify(response.data, null, 2),
+        );
         return response.data;
       } catch (error) {
         if (__DEV__) console.warn("Get loan details error:", error);
@@ -733,6 +796,19 @@ export const apiServices = {
 
     createNIPCollection: async (payload) => {
       try {
+        if (isFormDataPayload(payload)) {
+          const data = await sendFormDataRequest(
+            "POST",
+            ENDPOINTS.LOAN.NIP_COLLECTION,
+            payload,
+          );
+          console.log(
+            "🌱 API: createNIPCollection (multipart) - Response:",
+            JSON.stringify(data, null, 2),
+          );
+          return data;
+        }
+
         console.log(
           "🌱 API: createNIPCollection - Payload:",
           JSON.stringify(payload, null, 2),
@@ -1571,6 +1647,15 @@ export const apiServices = {
     updateAmount: async (collectionId, payload) => {
       try {
         const path = ENDPOINTS.COLLECTION.UPDATE_AMOUNT(collectionId);
+        if (isFormDataPayload(payload)) {
+          const data = await sendFormDataRequest("PUT", path, payload);
+          console.log(
+            "📋 API: updateCollectionAmount (multipart) - Response:",
+            JSON.stringify(data, null, 2),
+          );
+          return data;
+        }
+
         const baseURL = apiClient.defaults?.baseURL || "";
         const fullUrl = `${baseURL}${path}`;
         const token = await AsyncStorage.getItem("authToken");

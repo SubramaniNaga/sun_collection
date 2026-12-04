@@ -31,6 +31,7 @@ import {
   showWarning,
 } from "../../utils/alertService";
 import { getDeviceId } from "../../utils/deviceId";
+import { isSpecificServerMessage } from "../../utils/errorHandler";
 import { registerForPushNotificationsAsync } from "../../utils/notifications";
 const LoginScreen = ({ navigation }) => {
   const [phone, setPhone] = useState("");
@@ -184,11 +185,13 @@ const LoginScreen = ({ navigation }) => {
       };
     }
 
+    const responseData =
+      error.response?.data ?? (error.statusCode != null ? error.details : null);
     const apiMessage =
-      error.response?.data?.message ||
-      error.details?.message ||
-      null;
-    const normalizedMessage = String(apiMessage || "").toLowerCase();
+      typeof responseData?.message === "string"
+        ? responseData.message.trim()
+        : "";
+    const normalizedMessage = apiMessage.toLowerCase();
 
     if (
       normalizedMessage.includes("device id mismatch") ||
@@ -198,6 +201,21 @@ const LoginScreen = ({ navigation }) => {
       return {
         title: t("auth.deviceMismatchTitle"),
         message: apiMessage,
+      };
+    }
+
+    if (isSpecificServerMessage(apiMessage)) {
+      return {
+        title: t("auth.loginFailedTitle"),
+        message: apiMessage,
+      };
+    }
+
+    const status = error.response?.status ?? error.statusCode;
+    if (status === 401) {
+      return {
+        title: t("auth.loginFailedTitle"),
+        message: t("auth.loginError"),
       };
     }
 

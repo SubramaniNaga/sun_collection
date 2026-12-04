@@ -35,19 +35,19 @@ Backend team: to allow this app to call the API from the browser (web build), pl
 //   ? 'https://r2j2j5xx-6005.inc1.devtunnels.ms/api/v1'
 //   : 'https://r2j2j5xx-6005.inc1.devtunnels.ms/api/v1';
 
-// export const API_BASE_URL = __DEV__
-//   ? "http://13.206.98.152:6005/api/v1"
-//   : "http://13.206.98.152:6005/api/v1";
- 
+export const API_BASE_URL = __DEV__
+  ? "https://noremat-fsm.kambaaincorporation.in/api/v1"
+  : "https://noremat-fsm.kambaaincorporation.in/api/v1";
 
-export const BASE_URL = __DEV__
-  //? "http://13.206.98.152:6005/"
-  ? "https://sun-enterprises.co.in/"
-  : "https://sun-enterprises.co.in/";
 
-export const API_BASE_URL = BASE_URL+"api/v1";
+// export const BASE_URL = __DEV__
+//   //? "http://13.206.98.152:6005/"
+//   ? "https://sun-enterprises.co.in/"
+//   : "https://sun-enterprises.co.in/";
 
- /** Production API URL */
+// export const API_BASE_URL = BASE_URL + "api/v1";
+
+/** Production API URL */
 /** Host root for media paths (no /api/v1 suffix). */
 export const API_HOST_URL = API_BASE_URL.replace(/\/api\/v1\/?$/, "");
 
@@ -104,7 +104,7 @@ const handleUnauthorized = async (error) => {
     const lowerMessage = apiMessage.toLowerCase();
     const logoutReason =
       lowerMessage.includes("device id mismatch") ||
-      lowerMessage.includes("device mismatch")
+        lowerMessage.includes("device mismatch")
         ? "device_mismatch"
         : "session_expired";
 
@@ -336,8 +336,20 @@ apiClient.interceptors.response.use(
       loadingContext.stopLoading();
     }
 
+    const requestUrl = String(error.config?.url || "");
+    const isPublicAuthRequest = [
+      "/auth/login",
+      "/auth/register",
+      "/auth/forgot-password",
+      "/auth/reset-password",
+      "/auth/change-device",
+    ].some((path) => requestUrl.includes(path));
+
     // Handle authentication errors globally (401 Unauthorized, 403 Forbidden)
-    if (error.response?.status === 401 || error.response?.status === 403) {
+    if (
+      (error.response?.status === 401 || error.response?.status === 403) &&
+      !isPublicAuthRequest
+    ) {
       console.log(
         `🔐 Authentication error (${error.response?.status}) detected. Initiating logout...`,
       );

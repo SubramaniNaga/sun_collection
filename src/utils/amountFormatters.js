@@ -61,3 +61,29 @@ export const formatCurrency = (amount, decimalPlaces) => {
 
   return `${CURRENCY_SYMBOL} ${formattedValue}`;
 };
+
+/**
+ * Clamps `rawValue` to `limitRaw` when `limitRaw > 0` and `rawValue > limitRaw`.
+ * Preserves intermediate decimal input while `rawValue <= limitRaw`.
+ */
+export const clampAmountAgainstLimit = (rawValue, limitRaw) => {
+  const text = String(rawValue ?? '');
+  const limitNum = parseAmount(limitRaw);
+  if (limitNum == null || limitNum <= 0) {
+    return { value: text, exceeded: false, limit: limitNum };
+  }
+
+  const entered = parseAmount(text);
+  if (entered != null && entered > limitNum) {
+    return { value: formatAmountPlain(limitNum), exceeded: true, limit: limitNum };
+  }
+
+  return { value: text, exceeded: false, limit: limitNum };
+};
+
+/** Returns true when `limitRaw > 0` and numeric `rawValue > limitRaw`. */
+export const exceedsAmountLimit = (rawValue, limitRaw) => {
+  const limitNum = parseAmount(limitRaw);
+  const entered = parseAmount(rawValue);
+  return limitNum != null && limitNum > 0 && entered != null && entered > limitNum;
+};

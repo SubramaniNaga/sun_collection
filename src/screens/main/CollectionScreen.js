@@ -8,6 +8,7 @@ import { ActivityIndicator, FlatList, Image, InteractionManager, Keyboard, Linki
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getImageUrl } from '../../api/apiClient';
 import { apiServices } from '../../api/services/apiServices';
+import AadharImageField from '../../components/common/AadharImageField';
 import Header from '../../components/common/Header';
 import ListLoadError from '../../components/common/ListLoadError';
 import PaginationListFooter from '../../components/common/PaginationListFooter';
@@ -16,6 +17,7 @@ import { COLORS, SIZES } from '../../constants/theme';
 import { DEBOUNCE_MS_DEFAULT } from '../../hooks/useDebouncedValue';
 import Collection from '../../models/Collection';
 import { useLanguage } from '../../store/LanguageContext';
+import { buildPaymentFormDataWithAadhar, useAadharCheck } from '../../utils/aadharCollectionHelper';
 import { getApiErrorMessage, showAlert, showError, showErrorWithRetry, showInfo, showSuccess, showWarning, throwIfApiFailed } from '../../utils/alertService';
 import { formatAmountPlain, formatCurrency } from '../../utils/amountFormatters';
 import { guardAttendanceGatedEntry } from '../../utils/attendanceEntryGate';
@@ -209,6 +211,15 @@ const CollectionScreen = ({ navigation }) => {
   const [paymentKeyboardHeight, setPaymentKeyboardHeight] = useState(0);
   const [paymentErrors, setPaymentErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const {
+    aadharPresent,
+    aadharCheckLoading,
+    aadharCheckError,
+    aadharImage,
+    setAadharImage,
+    checkAadharStatus,
+    resetAadharState,
+  } = useAadharCheck();
   const [photoModalVisible, setPhotoModalVisible] = useState(false);
   const [photoModalUri, setPhotoModalUri] = useState(null);
 
@@ -576,6 +587,7 @@ const CollectionScreen = ({ navigation }) => {
     setRemarks('');
     setPaymentErrors({});
     setShowPaymentModal(true);
+    void checkAadharStatus(collection?.loanId);
   };
 
   const handleItemPress = (item) => {
@@ -677,6 +689,14 @@ const CollectionScreen = ({ navigation }) => {
           errors.collectedAmount = `${t('collection.collectedAmountExceed')} (${selectedCollection.getFormattedBalanceAmount()})`;
         }
       }
+    }
+
+    if (aadharCheckLoading) {
+      errors.aadharImage = t('common.loading');
+    } else if (aadharCheckError) {
+      errors.aadharImage = aadharCheckError;
+    } else if (aadharPresent === false && !aadharImage) {
+      errors.aadharImage = t('customer.imageRequired');
     }
 
     setPaymentErrors(errors);
@@ -894,7 +914,12 @@ const CollectionScreen = ({ navigation }) => {
         payload.notes = remarks.trim();
       }
 
-      const response = await apiServices.collection.updateAmount(selectedCollection.id, payload);
+      const requestBody =
+        aadharPresent === false
+          ? buildPaymentFormDataWithAadhar(payload, aadharImage)
+          : payload;
+
+      const response = await apiServices.collection.updateAmount(selectedCollection.id, requestBody);
       const success = response?.success !== false
         && (response?.status === 200 || response?.status === undefined);
       const message = response?.message || response?.data?.message;
@@ -934,6 +959,7 @@ const CollectionScreen = ({ navigation }) => {
     setCollectedAmount('');
     setRemarks('');
     setPaymentErrors({});
+    resetAadharState();
   };
 
   useEffect(() => {
@@ -1611,6 +1637,20 @@ const CollectionScreen = ({ navigation }) => {
                     <VoiceMicButton value={remarks} onChangeText={setRemarks} />
                     </View>
                   </View>
+                  <AadharImageField
+                    aadharPresent={aadharPresent}
+                    checking={aadharCheckLoading}
+                    checkError={aadharCheckError}
+                    value={aadharImage}
+                    onChange={(img) => {
+                      setAadharImage(img);
+                      if (paymentErrors.aadharImage) {
+                        setPaymentErrors((prev) => ({ ...prev, aadharImage: '' }));
+                      }
+                    }}
+                    error={paymentErrors.aadharImage}
+                    disabled={isSubmitting}
+                  />
                   <View style={styles.submitButtonInScroll}>
                     <TouchableOpacity
                       style={[
