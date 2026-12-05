@@ -760,6 +760,41 @@ export const apiServices = {
       }
     },
 
+    getNIPBalanceSum: async () => {
+      try {
+        const { branchId, lineIdsString } = await getLineAndBranchIds();
+
+        if (!branchId || !lineIdsString) {
+          throw new Error(
+            "Branch ID or Line ID not found. Please log in again.",
+          );
+        }
+
+        const params = {
+          branch_id: branchId || 1,
+          line_id: lineIdsString,
+        };
+        console.log(
+          "💰 API: getNIPBalanceSum - GET",
+          ENDPOINTS.LOAN.NIP_BALANCE_SUM,
+          "| params:",
+          JSON.stringify(params),
+        );
+        const response = await apiClient.get(ENDPOINTS.LOAN.NIP_BALANCE_SUM, {
+          params,
+          skipGlobalLoader: true,
+        });
+        console.log(
+          "💰 API: getNIPBalanceSum - Response:",
+          JSON.stringify(response.data, null, 2),
+        );
+        return response.data;
+      } catch (error) {
+        if (__DEV__) console.warn("Get NIP balance sum error:", error);
+        throw error;
+      }
+    },
+
     getLoanTypes: async () => {
       try {
         console.log("💰 API: getLoanTypes - GET", ENDPOINTS.LOAN.TYPES);

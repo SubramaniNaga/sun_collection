@@ -34,7 +34,6 @@ import {
 import { COLORS, SIZES } from "../../constants/theme";
 import { useAppVersionCheck } from "../../hooks/useAppVersionCheck";
 import Dashboard from "../../models/Dashboard";
-import NIPLoan from "../../models/NIPLoan";
 import { useAuthContext } from "../../store/AuthContext";
 import { useLanguage } from "../../store/LanguageContext";
 import {
@@ -201,17 +200,14 @@ const HomeScreen = ({ navigation }) => {
     if (!skipPageLoader) setLoadingDashboard(true);
     setLoadingNip(true);
 
-    // NIP list is large. Do not hold the home cards until it returns.
+    // Fetch pre-aggregated NIP balance sum & total count for the Home card.
     apiServices.loan
-      .getNIPList({ page: 1, limit: 500 })
+      .getNIPBalanceSum()
       .then((nipRes) => {
-        const nipRaw = Array.isArray(nipRes?.data) ? nipRes.data : [];
-        const nips = NIPLoan.fromApiResponseArray(nipRaw);
-        const totalNipBalance = nips.reduce(
-          (sum, n) => sum + (parseFloat(n.balanceAmount) || 0),
-          0,
-        );
-        setNipSummary({ totalBalance: totalNipBalance, count: nips.length });
+        const sumData = nipRes?.data ?? nipRes ?? {};
+        const totalNipBalance = parseFloat(sumData.balance_amount_sum) || 0;
+        const totalNipCount = parseInt(sumData.total, 10) || 0;
+        setNipSummary({ totalBalance: totalNipBalance, count: totalNipCount });
       })
       .catch(() => {
         setNipSummary({ totalBalance: 0, count: 0 });

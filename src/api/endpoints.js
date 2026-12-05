@@ -37,6 +37,7 @@ export const ENDPOINTS = {
     LIST: "/loan/mobile",
     //LIST: "/loan",
     NIP: "/loan/nip",
+    NIP_BALANCE_SUM: "/loan/nip/balance-sum",
     NIP_COLLECTION: "/nip-collection",
     GIVEN_UPDATE: (id) => `/loan/given/${id}`,
     TYPES: "/loan-type/active/list",

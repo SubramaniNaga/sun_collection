@@ -4,8 +4,8 @@
  * API error messages are shown when passed as message or via getApiErrorMessage().
  */
 
-import translations from "../translations/translations";
 import { getCurrentAppLanguage } from "../store/LanguageContext";
+import translations from "../translations/translations";
 import ErrorHandler, {
   ERROR_MESSAGES,
   ERROR_TYPES,
@@ -236,13 +236,13 @@ export function showAlert(config) {
     const { Alert } = require("react-native");
     Alert.alert(
       title ||
-        (type === "error"
-          ? "Error"
-          : type === "success"
-            ? "Success"
-            : type === "warning"
-              ? "Warning"
-              : "Notice"),
+      (type === "error"
+        ? "Error"
+        : type === "success"
+          ? "Success"
+          : type === "warning"
+            ? "Warning"
+            : "Notice"),
       message,
       buttons,
     );
@@ -295,7 +295,7 @@ export function throwIfApiFailed(response, fallbackMessage = "Request failed") {
   ) {
     const err = new Error(
       String(response.message || response.error || fallbackMessage).trim() ||
-        fallbackMessage,
+      fallbackMessage,
     );
     err.response = {
       data: response,

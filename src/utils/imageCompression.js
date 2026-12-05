@@ -80,15 +80,17 @@ export async function compressImageAssetIfNeeded(asset, maxBytes = MAX_UPLOAD_IM
     maxBytes,
   });
 
-  let size = typeof asset.fileSize === 'number' ? asset.fileSize : null;
-  if (size == null) {
-    size = await getUriByteSize(uri);
+  // Measure the actual file on disk first: Android's expo-image-picker can report
+  // asset.fileSize as 0 or from the source content URI rather than the exported file.
+  let size = await getUriByteSize(uri);
+  if (size == null && typeof asset.fileSize === 'number' && asset.fileSize > 0) {
+    size = asset.fileSize;
   }
 
-  const needsWork = size == null || size > maxBytes;
+  const needsWork = size == null || size <= 0 || size > maxBytes;
   console.log('[imageCompression] resolved size (bytes)', size, 'needsCompression', needsWork);
 
-  if (size != null && size <= maxBytes) {
+  if (size != null && size > 0 && size <= maxBytes) {
     console.log('[imageCompression] skip — already within limit', { size, maxBytes });
     return asset;
   }
