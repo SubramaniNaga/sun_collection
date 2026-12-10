@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { apiServices } from '../api/services/apiServices';
 import { getApiErrorMessage } from './alertService';
+import { buildImageFilePart } from './formDataHelper';
 
 /**
  * Parses `is_aathar` (`0`/`1` or `false`/`true`) strictly into a boolean.
@@ -112,12 +113,9 @@ export function buildPaymentFormDataWithAadhar(fields, aadharImage) {
     }
   });
 
-  if (aadharImage?.uri) {
-    const uri = aadharImage.uri;
-    const rawName = uri.split('/').pop()?.split('?')[0];
-    const name = rawName && rawName.length > 0 ? rawName : 'aadhar_image.png';
-    const type = uri.toLowerCase().includes('.png') ? 'image/png' : 'image/jpeg';
-    formData.append('aadhar_image', { uri, name, type });
+  const filePart = buildImageFilePart(aadharImage, 'aadhar_image.jpg');
+  if (filePart) {
+    formData.append('aadhar_image', filePart);
   }
 
   return formData;

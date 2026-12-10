@@ -35,6 +35,7 @@ import {
 import {
   getApiErrorMessage,
   showError,
+  showErrorWithRetry,
   showSuccess,
   throwIfApiFailed,
 } from "../../utils/alertService";
@@ -304,9 +305,10 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
       showSuccess(t("common.success"), response?.message || t("nip.createdSuccess"));
       safeGoBack(navigation);
     } catch (error) {
-      showError(
+      showErrorWithRetry(
         t("common.error"),
         getApiErrorMessage(error, t("nip.failedToSubmit")),
+        handleSubmit,
       );
     } finally {
       setSubmitting(false);

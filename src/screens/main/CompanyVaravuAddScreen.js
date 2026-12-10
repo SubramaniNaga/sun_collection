@@ -22,6 +22,7 @@ import { useLanguage } from '../../store/LanguageContext';
 import {
   getApiErrorMessage,
   showError,
+  showErrorWithRetry,
   showSuccess,
   throwIfApiFailed,
 } from '../../utils/alertService';
@@ -190,7 +191,11 @@ const CompanyVaravuAddScreen = ({ navigation }) => {
         [{ text: t('common.ok'), onPress: () => safeGoBack(navigation) }],
       );
     } catch (error) {
-      showError(t('common.error'), getApiErrorMessage(error, t('companyVaravu.failedToSubmit')));
+      showErrorWithRetry(
+        t('common.error'),
+        getApiErrorMessage(error, t('companyVaravu.failedToSubmit')),
+        handleSubmit,
+      );
     } finally {
       setIsSubmitting(false);
     }

@@ -8,7 +8,7 @@ import Header from '../../components/common/Header';
 import VoiceMicButton from '../../components/common/VoiceMicButton';
 import { COLORS, SIZES } from '../../constants/theme';
 import { useLanguage } from '../../store/LanguageContext';
-import { getApiErrorMessage, showError, showSuccess, showWarning } from '../../utils/alertService';
+import { getApiErrorMessage, showError, showErrorWithRetry, showSuccess, showWarning } from '../../utils/alertService';
 import { formatCurrency } from '../../utils/amountFormatters';
 import { guardAttendanceGatedEntry } from '../../utils/attendanceEntryGate';
 import { formatDateTimeDisplay } from '../../utils/dateFormatter';
@@ -79,17 +79,19 @@ const CollectionDetailsScreen = ({ route, navigation }) => {
           ]
         );
       } else {
-        showError(
+        showErrorWithRetry(
           t('common.error'),
           response?.message ||
             response?.error ||
             t('errors.somethingWentWrong'),
+          handleAddPayment,
         );
       }
     } catch (err) {
-      showError(
+      showErrorWithRetry(
         t('common.error'),
         getApiErrorMessage(err, t('errors.somethingWentWrong')),
+        handleAddPayment,
       );
     } finally {
       setSubmitting(false);

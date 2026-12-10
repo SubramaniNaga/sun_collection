@@ -1,4 +1,5 @@
 // Centralized API Error Handling System
+import { recordCrashlyticsError } from './crashlytics';
 
 export const ERROR_TYPES = {
   NETWORK_ERROR: 'NETWORK_ERROR',
@@ -283,11 +284,24 @@ export const ErrorHandler = {
       });
     }
 
-    // Here you could add:
-    // - Analytics tracking
-    // - Error reporting service (Sentry, etc.)
-    // - Custom logging
-    
+    // Report unexpected runtime/5xx failures to Crashlytics (skip noisy offline/4xx errors)
+    if (
+      analyzedError.type === ERROR_TYPES.SERVER_ERROR ||
+      analyzedError.type === ERROR_TYPES.UNKNOWN_ERROR
+    ) {
+      recordCrashlyticsError(
+        error instanceof Error ? error : analyzedError,
+        `APIError:${analyzedError.type}`,
+        {
+          error_type: analyzedError.type,
+          status_code: analyzedError.statusCode ?? context?.statusCode ?? '',
+          api_method: context?.method ?? '',
+          api_url: context?.url ?? '',
+          context_fn: context?.functionName ?? '',
+        },
+      );
+    }
+
     return analyzedError;
   },
 

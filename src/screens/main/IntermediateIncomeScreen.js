@@ -1,6 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as Location from 'expo-location';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -40,6 +39,7 @@ import { clampAmountAgainstLimit, exceedsAmountLimit, formatAmountPlain, formatC
 import { guardAttendanceGatedEntry } from '../../utils/attendanceEntryGate';
 import { getRegisterDayNameFromDate } from '../../utils/dateFormatter';
 import { safeGoBack } from '../../utils/navigationHelpers';
+import { capturePaymentLocation, confirmProceedWithoutLocation } from '../../utils/paymentLocationHelper';
 
 const LIMIT = 10;
 /** true = fill renewal fields from the Edai Varavu list row; false = empty fields for manual entry */
@@ -532,23 +532,6 @@ const IntermediateIncomeScreen = ({ navigation }) => {
     return Object.keys(errors).length === 0;
   };
 
-  const getCurrentLocation = async () => {
-    const servicesEnabled = await Location.hasServicesEnabledAsync();
-    if (!servicesEnabled) {
-      throw new Error('Location services are disabled');
-    }
-    let { status } = await Location.getForegroundPermissionsAsync();
-    if (status !== 'granted') {
-      const req = await Location.requestForegroundPermissionsAsync();
-      status = req.status;
-    }
-    if (status !== 'granted') {
-      throw new Error('Location permission denied');
-    }
-    const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-    return { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
-  };
-
   const openRenewalForm = async (collection) => {
     setRenewalCollection(collection);
     setRenewalErrors({});
@@ -624,21 +607,16 @@ const IntermediateIncomeScreen = ({ navigation }) => {
       let latitude = null;
       let longitude = null;
       try {
-        const location = await getCurrentLocation();
+        const location = await capturePaymentLocation({ t });
         latitude = location.latitude;
         longitude = location.longitude;
-      } catch {
-        const shouldContinue = await new Promise((resolve) => {
-          showAlert({
-            type: 'warning',
-            title: t('collection.locationError'),
-            message: t('collection.locationError'),
-            buttons: [
-              { text: t('common.cancel'), style: 'cancel', onPress: () => resolve(false) },
-              { text: t('common.ok'), onPress: () => resolve(true) },
-            ],
-          });
-        });
+      } catch (locationError) {
+        const isUserCancelled = locationError?.message?.includes('user cancelled');
+        if (isUserCancelled) {
+          setIsSubmitting(false);
+          return;
+        }
+        const shouldContinue = await confirmProceedWithoutLocation(t);
         if (!shouldContinue) {
           setIsSubmitting(false);
           return;
@@ -677,7 +655,11 @@ const IntermediateIncomeScreen = ({ navigation }) => {
         fetchList(1, false, true);
       }
     } catch (err) {
-      showError(t('common.error'), getApiErrorMessage(err, t('errors.somethingWentWrong')));
+      showErrorWithRetry(
+        t('common.error'),
+        getApiErrorMessage(err, t('errors.somethingWentWrong')),
+        handleSubmitPayment,
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -751,7 +733,11 @@ const IntermediateIncomeScreen = ({ navigation }) => {
         { text: t('common.ok'), onPress: closeRenewalForm },
       ]);
     } catch (err) {
-      showError(t('common.error'), getApiErrorMessage(err, t('loan.failedToProcessRenewal')));
+      showErrorWithRetry(
+        t('common.error'),
+        getApiErrorMessage(err, t('loan.failedToProcessRenewal')),
+        handleSubmitRenewal,
+      );
     } finally {
       setRenewalSubmitting(false);
     }

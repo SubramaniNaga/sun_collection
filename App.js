@@ -1,5 +1,5 @@
 import './src/utils/installAppLogger';
-import '@react-native-firebase/crashlytics';
+import { initCrashlytics, setCrashlyticsUser } from './src/utils/crashlytics';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
@@ -22,12 +22,15 @@ import {
 import './src/utils/locationTracker';
 import { setupOverlayApiLogListener } from './src/utils/collectionOverlay';
 
+// Attach Crashlytics JS error & unhandled rejection handlers immediately at entry
+initCrashlytics();
+
 // How notifications appear when app is in foreground
 setNotificationHandler();
 
 const AppContent = () => {
   const loadingContext = useLoading();
-  const { isAuthenticated } = useAuthContext();
+  const { isAuthenticated, user } = useAuthContext();
 
   // Set loading context for API clients
   useEffect(() => {
@@ -52,6 +55,10 @@ const AppContent = () => {
   useEffect(() => {
     return setupFirebaseNotificationListeners();
   }, []);
+
+  useEffect(() => {
+    setCrashlyticsUser(isAuthenticated ? user : null);
+  }, [isAuthenticated, user]);
 
   useEffect(() => {
     if (isAuthenticated) {

@@ -13,6 +13,7 @@ import {
 import { COLORS, SIZES } from '../../constants/theme';
 import { useLanguage } from '../../store/LanguageContext';
 import { getApiErrorMessage, showError } from '../../utils/alertService';
+import { recordCrashlyticsError } from '../../utils/crashlytics';
 import { pickFromCamera } from '../../utils/imagePickerHelper';
 import ImagePreviewModal from './ImagePreviewModal';
 import ImageProcessingLoader from './ImageProcessingLoader';
@@ -72,6 +73,7 @@ const AadharImageField = ({
         onChange?.(image);
       }
     } catch (err) {
+      recordCrashlyticsError(err, 'AadharCaptureError');
       showError(t('common.error'), getApiErrorMessage(err, t('customer.imageRequired')));
     } finally {
       setPicking(false);
@@ -91,7 +93,7 @@ const AadharImageField = ({
             onPress={() => !picking && setPreviewVisible(true)}
             disabled={picking || disabled}
           >
-            <Image source={{ uri: value.uri }} style={styles.image} />
+            <Image source={{ uri: value.uri }} resizeMethod="resize" style={styles.image} />
             <View style={styles.previewHint}>
               <Ionicons name="expand-outline" size={12} color={COLORS.white} />
               <Text style={styles.previewHintText}>Preview</Text>

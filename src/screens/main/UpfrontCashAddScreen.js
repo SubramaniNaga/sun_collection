@@ -14,6 +14,7 @@ import { useLanguage } from '../../store/LanguageContext';
 import {
   getApiErrorMessage,
   showError,
+  showErrorWithRetry,
   showSuccess,
   throwIfApiFailed,
 } from '../../utils/alertService';
@@ -103,7 +104,11 @@ const UpfrontCashAddScreen = ({ navigation }) => {
         [{ text: t('common.ok'), onPress: () => safeGoBack(navigation) }],
       );
     } catch (error) {
-      showError(t('common.error'), getApiErrorMessage(error, t('upfrontCash.failedToSubmitEntry')));
+      showErrorWithRetry(
+        t('common.error'),
+        getApiErrorMessage(error, t('upfrontCash.failedToSubmitEntry')),
+        handleSubmit,
+      );
     } finally {
       setIsSubmitting(false);
     }

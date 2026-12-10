@@ -27,6 +27,7 @@ import { useLanguage } from "../../store/LanguageContext";
 import {
   getApiErrorMessage,
   showError,
+  showErrorWithRetry,
   showSuccess,
 } from "../../utils/alertService";
 import {
@@ -35,6 +36,7 @@ import {
 } from "../../utils/amountFormatters";
 import { guardAttendanceGatedEntry } from "../../utils/attendanceEntryGate";
 import { formatDisplayDate } from "../../utils/dateFormatter";
+import { buildImageFilePart } from "../../utils/formDataHelper";
 import { pickFromCamera, pickFromLibrary } from "../../utils/imagePickerHelper";
 import { safeGoBack } from "../../utils/navigationHelpers";
 
@@ -476,12 +478,10 @@ const LoanScreen = ({ navigation, route }) => {
           return;
         }
         const loanId = loan.id;
-        const photoUri = loanGivenPhoto.uri || loanGivenPhoto.localUri;
-        const fileName =
-          loanGivenPhoto.fileName ||
-          photoUri?.split?.("/").pop() ||
-          "loan_given_photo.png";
-        const mimeType = loanGivenPhoto.mimeType || "image/png";
+        const photoPart = buildImageFilePart(
+          loanGivenPhoto,
+          "loan_given_photo.jpg",
+        );
 
         const payloadPaymentType = paymentType.trim();
         const payloadLatitude = String(locationData.latitude ?? "");
@@ -495,9 +495,9 @@ const LoanScreen = ({ navigation, route }) => {
         console.log("[Loan Given] latitude:", payloadLatitude);
         console.log("[Loan Given] longitude:", payloadLongitude);
         console.log("[Loan Given] loan_given_photo (file):", {
-          uri: photoUri || "(null)",
-          name: fileName,
-          type: mimeType,
+          uri: photoPart?.uri || "(null)",
+          name: photoPart?.name || "(null)",
+          type: photoPart?.type || "(null)",
           sentAs: "binary (multipart/form-data file part)",
         });
         console.log(
@@ -512,11 +512,9 @@ const LoanScreen = ({ navigation, route }) => {
         formData.append("payment_type", payloadPaymentType);
         formData.append("latitude", payloadLatitude);
         formData.append("longitude", payloadLongitude);
-        formData.append("loan_given_photo", {
-          uri: photoUri,
-          name: fileName,
-          type: mimeType,
-        });
+        if (photoPart) {
+          formData.append("loan_given_photo", photoPart);
+        }
 
         console.log("[Loan Given] Calling updateLoanGiven, loanId:", loanId);
         await apiServices.loan.updateLoanGiven(loanId, formData);
@@ -526,9 +524,10 @@ const LoanScreen = ({ navigation, route }) => {
           [{ text: "OK", onPress: () => safeGoBack(navigation) }],
         );
       } catch (error) {
-        showError(
+        showErrorWithRetry(
           t("common.error"),
           getApiErrorMessage(error, t("loan.failedToProcessRenewal")),
+          handleSubmit,
         );
       } finally {
         setIsSubmitting(false);
@@ -570,9 +569,10 @@ const LoanScreen = ({ navigation, route }) => {
       console.log("Loan Renewal Payload:", payload);
       showSuccess(t("common.success"), t("loan.renewalSubmitted"));
     } catch (error) {
-      showError(
+      showErrorWithRetry(
         t("common.error"),
         getApiErrorMessage(error, t("loan.failedToProcessRenewal")),
+        handleSubmit,
       );
     } finally {
       setIsSubmitting(false);
@@ -1081,6 +1081,7 @@ const LoanScreen = ({ navigation, route }) => {
                               uri:
                                 loanGivenPhoto.uri || loanGivenPhoto.localUri,
                             }}
+                            resizeMethod="resize"
                             style={styles.loanGivenImage}
                             resizeMode="cover"
                           />

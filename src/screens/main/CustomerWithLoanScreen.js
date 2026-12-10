@@ -8,7 +8,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import apiClient from '../../api/apiClient';
 import apiServices from '../../api/services/apiServices';
 import Button from '../../components/common/Button';
 import FormPicker from '../../components/common/FormPicker';
@@ -21,10 +20,12 @@ import { applyCalendarTimezoneFromResponse } from '../../config/appToggles';
 import { COLORS, SIZES } from '../../constants/theme';
 import { DEBOUNCE_MS_DEFAULT } from '../../hooks/useDebouncedValue';
 import { useLanguage } from '../../store/LanguageContext';
-import { getApiErrorMessage, showError, showSuccess } from '../../utils/alertService';
+import { getApiErrorMessage, showError, showErrorWithRetry, showSuccess } from '../../utils/alertService';
 import { clampAmountAgainstLimit, exceedsAmountLimit, formatCurrency } from '../../utils/amountFormatters';
 import { guardAttendanceGatedEntry } from '../../utils/attendanceEntryGate';
+import { clearPendingCameraDraft, consumeRestoredCameraDraft, savePendingCameraDraft } from '../../utils/cameraRecovery';
 import { getRegisterDayNameFromDate } from '../../utils/dateFormatter';
+import { buildImageFilePart } from '../../utils/formDataHelper';
 import { pickFromCamera, pickFromLibrary } from '../../utils/imagePickerHelper';
 import { safeGoBack } from '../../utils/navigationHelpers';
 
@@ -153,6 +154,9 @@ const CustomerWithLoanScreen = ({ navigation }) => {
   const [loading, setLoading] = useState(false);
   const [isCapturingLocation, setIsCapturingLocation] = useState(false);
   const [errors, setErrors] = useState({});
+  const restoredFromCameraRef = useRef(false);
+  const skipNextExistingSearchRef = useRef(false);
+  const restoredRegisterDayRef = useRef(false);
   const [previewImage, setPreviewImage] = useState(null);
   const [registerDay, setRegisterDay] = useState(() => getRegisterDayNameFromDate());
   const [serverRegisterDay, setServerRegisterDay] = useState(() => getRegisterDayNameFromDate());
@@ -247,6 +251,45 @@ const CustomerWithLoanScreen = ({ navigation }) => {
     }
   };
 
+  // Restore form + pending camera photo if Android killed the process while Camera was open
+  useEffect(() => {
+    const restored = consumeRestoredCameraDraft('CustomerWithLoan');
+    if (!restored) return;
+
+    const { draft = {}, imageField, recoveredImage } = restored;
+    restoredFromCameraRef.current = true;
+    if (draft.customerType) setCustomerType(draft.customerType);
+    if (draft.loanTypeId) setLoanTypeId(draft.loanTypeId);
+    if (draft.loanPeriod) setLoanPeriod(draft.loanPeriod);
+    if (draft.registerDay) {
+      restoredRegisterDayRef.current = true;
+      setRegisterDay(draft.registerDay);
+    }
+    if (draft.customerPhone != null) setCustomerPhone(draft.customerPhone);
+    if (draft.customerName != null) setCustomerName(draft.customerName);
+    if (draft.customerAddress != null) setCustomerAddress(draft.customerAddress);
+    if (draft.cityId != null) setCityId(draft.cityId);
+    if (draft.loanAmount != null) setLoanAmount(draft.loanAmount);
+    if (draft.aathayamAmount != null) setAathayamAmount(draft.aathayamAmount);
+    if (draft.magimaiAmount != null) setMagimaiAmount(draft.magimaiAmount);
+    if (draft.aadharImage) setAadharImage(draft.aadharImage);
+    if (draft.customerPhoto) setCustomerPhoto(draft.customerPhoto);
+    if (draft.addressProof) setAddressProof(draft.addressProof);
+    if (draft.existingSearch) {
+      skipNextExistingSearchRef.current = true;
+      setExistingSearch(draft.existingSearch);
+    }
+    if (draft.searchResult) setSearchResult(draft.searchResult);
+    if (draft.searchedCustomerId != null) setSearchedCustomerId(draft.searchedCustomerId);
+    if (draft.showExistingLoanForm != null) setShowExistingLoanForm(Boolean(draft.showExistingLoanForm));
+    if (draft.existingListExpanded != null) setExistingListExpanded(Boolean(draft.existingListExpanded));
+    if (recoveredImage) {
+      if (imageField === 'aadhar') setAadharImage(recoveredImage);
+      else if (imageField === 'customer') setCustomerPhoto(recoveredImage);
+      else if (imageField === 'address') setAddressProof(recoveredImage);
+    }
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
@@ -300,32 +343,39 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                       option.label.toLowerCase() === loginLoanType.toLowerCase()
                     );
 
-                    if (matchingLoanType) {
-                      // Auto-select the matching loan type
-                      setLoanTypeId(matchingLoanType.value);
-                      setIsLoanTypeDisabled(true);
+                      if (matchingLoanType) {
+                        if (!restoredFromCameraRef.current) {
+                          setLoanTypeId(matchingLoanType.value);
+                        }
+                        setIsLoanTypeDisabled(true);
 
-                      // Store for future use
-                      await AsyncStorage.setItem('loanType', matchingLoanType.value);
+                        // Store for future use
+                        await AsyncStorage.setItem('loanType', matchingLoanType.value);
 
-                      // For daily loans, set and disable period
-                      if (loginLoanType.toLowerCase() === 'daily' && loginLoanPeriod) {
-                        setLoanPeriod(loginLoanPeriod);
-                        setIsLoanPeriodDisabled(true);
-                        await AsyncStorage.setItem('loanPeriod', loginLoanPeriod);
+                        // For daily loans, set and disable period
+                        if (loginLoanType.toLowerCase() === 'daily' && loginLoanPeriod) {
+                          if (!restoredFromCameraRef.current) {
+                            setLoanPeriod(loginLoanPeriod);
+                          }
+                          setIsLoanPeriodDisabled(true);
+                          await AsyncStorage.setItem('loanPeriod', loginLoanPeriod);
+                        }
                       }
                     }
                   }
+                } else {
+                  // Use stored data if available
+                  if (!restoredFromCameraRef.current) {
+                    setLoanTypeId(storedLoanType);
+                  }
+                  setIsLoanTypeDisabled(true);
+                  if (storedLoanPeriod) {
+                    if (!restoredFromCameraRef.current) {
+                      setLoanPeriod(storedLoanPeriod);
+                    }
+                    setIsLoanPeriodDisabled(true);
+                  }
                 }
-              } else {
-                // Use stored data if available
-                setLoanTypeId(storedLoanType);
-                setIsLoanTypeDisabled(true);
-                if (storedLoanPeriod) {
-                  setLoanPeriod(storedLoanPeriod);
-                  setIsLoanPeriodDisabled(true);
-                }
-              }
             } catch {
               // Non-blocking: loan type list still usable without stored defaults
             }
@@ -362,8 +412,10 @@ const CustomerWithLoanScreen = ({ navigation }) => {
         const storedLoanType = await AsyncStorage.getItem('loanType');
         const storedLoanPeriod = await AsyncStorage.getItem('loanPeriod');
         if (!cancelled) {
-          if (storedLoanType) setLoanTypeId(storedLoanType);
-          if (storedLoanPeriod) setLoanPeriod(storedLoanPeriod);
+          if (!restoredFromCameraRef.current) {
+            if (storedLoanType) setLoanTypeId(storedLoanType);
+            if (storedLoanPeriod) setLoanPeriod(storedLoanPeriod);
+          }
           setIsLoanTypeDisabled(false);
           setIsLoanPeriodDisabled(false);
         }
@@ -436,6 +488,10 @@ const CustomerWithLoanScreen = ({ navigation }) => {
 
   useEffect(() => {
     if (customerType !== 'Existing') return;
+    if (skipNextExistingSearchRef.current) {
+      skipNextExistingSearchRef.current = false;
+      return;
+    }
     if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
     const q = existingSearch.trim();
     if (!q) {
@@ -499,6 +555,10 @@ const CustomerWithLoanScreen = ({ navigation }) => {
     if (!isWeeklyLoanType) {
       setRegisterDay('');
       setErrors((prev) => (prev.registerDay ? { ...prev, registerDay: null } : prev));
+      return;
+    }
+    if (restoredRegisterDayRef.current) {
+      restoredRegisterDayRef.current = false;
       return;
     }
     setRegisterDay(getRegisterDayNameFromDate());
@@ -828,6 +888,31 @@ const CustomerWithLoanScreen = ({ navigation }) => {
     pickingImageRef.current = true;
     setPickingImageType(type);
     try {
+      await savePendingCameraDraft({
+        screen: 'CustomerWithLoan',
+        imageField: type,
+        draft: {
+          customerType,
+          loanTypeId,
+          loanPeriod,
+          registerDay,
+          customerPhone,
+          customerName,
+          customerAddress,
+          cityId,
+          loanAmount,
+          aathayamAmount,
+          magimaiAmount,
+          aadharImage,
+          customerPhoto,
+          addressProof,
+          existingSearch,
+          searchResult,
+          searchedCustomerId,
+          showExistingLoanForm,
+          existingListExpanded,
+        },
+      });
       if (source === 'camera') {
         const permissionResult = await ImagePicker.requestCameraPermissionsAsync();
         if (!permissionResult.granted) {
@@ -860,6 +945,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
     } catch (error) {
       showError(t('common.error'), getApiErrorMessage(error, t('customer.imageRequired')));
     } finally {
+      void clearPendingCameraDraft();
       pickingImageRef.current = false;
       setPickingImageType(null);
       dismissKeyboard();
@@ -905,18 +991,8 @@ const CustomerWithLoanScreen = ({ navigation }) => {
       const lat = String(coords?.latitude ?? '12.9716');
       const lng = String(coords?.longitude ?? '77.5946');
 
-      const getFileName = (uri, fallback) => {
-        const name = uri?.split?.('/')?.pop?.()?.split?.('?')?.[0];
-        return (name && name.length > 0) ? name : fallback;
-      };
       const aathayamNum = String(aathayamAmount ?? '').trim() === '' ? 0 : Number(aathayamAmount) || 0;
       const magimaiNum = String(magimaiAmount ?? '').trim() === '' ? 0 : Number(magimaiAmount) || 0;
-
-      // Use correct MIME so backend receives binary image with proper Content-Type
-      const getImageType = (uri, defaultName) => {
-        const name = (uri ?? '').toLowerCase();
-        return name.includes('.png') ? 'image/png' : 'image/jpeg';
-      };
 
       if (customerType === 'Existing') {
         const customerId = selectedExistingCustomer?.id ?? searchedCustomerId;
@@ -939,30 +1015,12 @@ const CustomerWithLoanScreen = ({ navigation }) => {
 
         }
 
-        if (aadharImage) {
-          const name = getFileName(aadharImage.uri, 'aadhar_image.png');
-          formData.append('aadhar_image', {
-            uri: aadharImage.uri,
-            name,
-            type: getImageType(aadharImage.uri, name),
-          });
-        }
-        if (customerPhoto) {
-          const name = getFileName(customerPhoto.uri, 'customer_photo.png');
-          formData.append('customer_photo', {
-            uri: customerPhoto.uri,
-            name,
-            type: getImageType(customerPhoto.uri, name),
-          });
-        }
-        if (addressProof) {
-          const name = getFileName(addressProof.uri, 'address_proof.png');
-          formData.append('address_proof', {
-            uri: addressProof.uri,
-            name,
-            type: getImageType(addressProof.uri, name),
-          });
-        }
+        const aadharPart = buildImageFilePart(aadharImage, 'aadhar_image.jpg');
+        if (aadharPart) formData.append('aadhar_image', aadharPart);
+        const photoPart = buildImageFilePart(customerPhoto, 'customer_photo.jpg');
+        if (photoPart) formData.append('customer_photo', photoPart);
+        const addressPart = buildImageFilePart(addressProof, 'address_proof.jpg');
+        if (addressPart) formData.append('address_proof', addressPart);
 
         console.log('📤 Existing customer loan request payload', {
           endpoint: `/loan/existing-customer/${customerId}`,
@@ -976,23 +1034,23 @@ const CustomerWithLoanScreen = ({ navigation }) => {
             register_day: isWeeklyLoanType && registerDay ? String(registerDay) : null,
           },
           files: {
-            aadhar_image: aadharImage ? getFileName(aadharImage.uri, 'aadhar_image.png') : null,
-            customer_photo: customerPhoto ? getFileName(customerPhoto.uri, 'customer_photo.png') : null,
-            address_proof: addressProof ? getFileName(addressProof.uri, 'address_proof.png') : null,
+            aadhar_image: aadharPart?.name || null,
+            customer_photo: photoPart?.name || null,
+            address_proof: addressPart?.name || null,
           },
         });
 
-        const response = await apiClient.post(`/loan/existing-customer/${customerId}`, formData, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-        });
-
-        const data = response?.data ?? response;
+        const data = await apiServices.loan.createExistingCustomerLoan(customerId, formData);
         const success = data?.success !== false && (data?.status !== 400 && data?.status !== 500);
         const message = data?.message || 'Loan request created successfully!';
         if (success) {
           showSuccess(t('common.success'), message, [{ text: 'OK', onPress: () => safeGoBack(navigation) }]);
         } else {
-          showError(t('common.error'), message || t('errors.somethingWentWrong'));
+          showErrorWithRetry(
+            t('common.error'),
+            message || t('errors.somethingWentWrong'),
+            handleSubmit,
+          );
         }
         return;
       }
@@ -1016,30 +1074,12 @@ const CustomerWithLoanScreen = ({ navigation }) => {
         formData.append('register_day', String(registerDay));
       }
 
-      if (aadharImage) {
-        const name = getFileName(aadharImage.uri, 'aadhar_image.png');
-        formData.append('aadhar_image', {
-          uri: aadharImage.uri,
-          name,
-          type: getImageType(aadharImage.uri, name),
-        });
-      }
-      if (customerPhoto) {
-        const name = getFileName(customerPhoto.uri, 'customer_photo.png');
-        formData.append('customer_photo', {
-          uri: customerPhoto.uri,
-          name,
-          type: getImageType(customerPhoto.uri, name),
-        });
-      }
-      if (addressProof) {
-        const name = getFileName(addressProof.uri, 'address_proof.png');
-        formData.append('address_proof', {
-          uri: addressProof.uri,
-          name,
-          type: getImageType(addressProof.uri, name),
-        });
-      }
+      const aadharPart = buildImageFilePart(aadharImage, 'aadhar_image.jpg');
+      if (aadharPart) formData.append('aadhar_image', aadharPart);
+      const photoPart = buildImageFilePart(customerPhoto, 'customer_photo.jpg');
+      if (photoPart) formData.append('customer_photo', photoPart);
+      const addressPart = buildImageFilePart(addressProof, 'address_proof.jpg');
+      if (addressPart) formData.append('address_proof', addressPart);
 
       console.log('📤 CustomerWithLoan POST payload', {
         endpoint: '/api/v1/customer/with-loan',
@@ -1069,9 +1109,9 @@ const CustomerWithLoanScreen = ({ navigation }) => {
           intrest_amount_from_magimaiNum: String(magimaiNum),
         },
         files: {
-          aadhar_image: !isExisting && aadharImage ? getFileName(aadharImage.uri, 'aadhar_image.png') : null,
-          customer_photo: !isExisting && customerPhoto ? getFileName(customerPhoto.uri, 'customer_photo.png') : null,
-          address_proof: !isExisting && addressProof ? getFileName(addressProof.uri, 'address_proof.png') : null,
+          aadhar_image: !isExisting ? aadharPart?.name || null : null,
+          customer_photo: !isExisting ? photoPart?.name || null : null,
+          address_proof: !isExisting ? addressPart?.name || null : null,
         },
         note: 'branch_id & line_id also re-appended in apiServices from AsyncStorage as strings.',
       });
@@ -1085,15 +1125,20 @@ const CustomerWithLoanScreen = ({ navigation }) => {
           { text: 'OK', onPress: () => safeGoBack(navigation) },
         ]);
       } else {
-        showError(
+        showErrorWithRetry(
           t('common.error'),
           response?.message ||
             response?.error ||
             t('errors.somethingWentWrong'),
+          handleSubmit,
         );
       }
     } catch (error) {
-      showError(t('common.error'), getApiErrorMessage(error, t('errors.somethingWentWrong')));
+      showErrorWithRetry(
+        t('common.error'),
+        getApiErrorMessage(error, t('errors.somethingWentWrong')),
+        handleSubmit,
+      );
     } finally {
       setLoading(false);
     }
@@ -1110,7 +1155,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
         {image ? (
           <View style={styles.imagePreview}>
             <TouchableOpacity activeOpacity={0.85} onPress={() => !isPicking && setPreviewImage({ uri: image.uri, title })} disabled={isPicking}>
-              <Image source={{ uri: image.uri }} style={styles.image} />
+              <Image source={{ uri: image.uri }} resizeMethod="resize" style={styles.image} />
               <View style={styles.previewHint}>
                 <Ionicons name="expand-outline" size={12} color={COLORS.white} />
                 <Text style={styles.previewHintText}>Preview</Text>

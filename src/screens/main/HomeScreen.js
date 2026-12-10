@@ -34,7 +34,6 @@ import {
 import { COLORS, SIZES } from "../../constants/theme";
 import { useAppVersionCheck } from "../../hooks/useAppVersionCheck";
 import Dashboard from "../../models/Dashboard";
-import NIPLoan from "../../models/NIPLoan";
 import { useAuthContext } from "../../store/AuthContext";
 import { useLanguage } from "../../store/LanguageContext";
 import {
@@ -46,6 +45,7 @@ import {
 import { formatCurrency } from "../../utils/amountFormatters";
 import { getServerDateTimeISO } from "../../utils/dateFormatter";
 import ErrorHandler, { ERROR_TYPES } from "../../utils/errorHandler";
+import { buildImageFilePart } from "../../utils/formDataHelper";
 import { compressImageAssetIfNeeded } from "../../utils/imageCompression";
 import { syncLocationTracking } from "../../utils/locationTracker";
 import { syncUserLanguageWithApi } from "../../utils/syncUserLanguageWithApi";
@@ -201,17 +201,14 @@ const HomeScreen = ({ navigation }) => {
     if (!skipPageLoader) setLoadingDashboard(true);
     setLoadingNip(true);
 
-    // NIP list is large. Do not hold the home cards until it returns.
+    // Fetch pre-aggregated NIP balance sum & total count for the Home card.
     apiServices.loan
-      .getNIPList({ page: 1, limit: 500 })
+      .getNIPBalanceSum()
       .then((nipRes) => {
-        const nipRaw = Array.isArray(nipRes?.data) ? nipRes.data : [];
-        const nips = NIPLoan.fromApiResponseArray(nipRaw);
-        const totalNipBalance = nips.reduce(
-          (sum, n) => sum + (parseFloat(n.balanceAmount) || 0),
-          0,
-        );
-        setNipSummary({ totalBalance: totalNipBalance, count: nips.length });
+        const sumData = nipRes?.data ?? nipRes ?? {};
+        const totalNipBalance = parseFloat(sumData.balance_amount_sum) || 0;
+        const totalNipCount = parseInt(sumData.total, 10) || 0;
+        setNipSummary({ totalBalance: totalNipBalance, count: totalNipCount });
       })
       .catch(() => {
         setNipSummary({ totalBalance: 0, count: 0 });
@@ -316,12 +313,12 @@ const HomeScreen = ({ navigation }) => {
       formData.append("latitude", String(payload.latitude));
       formData.append("longitude", String(payload.longitude));
       formData.append("address", payload.address || "");
-      if (payload.imageUri) {
-        formData.append("image", {
-          uri: payload.imageUri,
-          name: "attendance_image.jpg",
-          type: "image/jpeg",
-        });
+      const attendancePhoto = buildImageFilePart(
+        payload.imageUri,
+        "attendance_image.jpg",
+      );
+      if (attendancePhoto) {
+        formData.append("image", attendancePhoto);
       }
 
       const res = await apiServices.attendance.markPresent(formData);
@@ -460,7 +457,7 @@ const HomeScreen = ({ navigation }) => {
         const cameraResult = await ImagePicker.launchCameraAsync({
           mediaTypes: "images",
           allowsEditing: false,
-          quality: 0.5,
+          quality: 1,
         });
 
         if (!cameraResult.canceled && cameraResult.assets?.length > 0) {

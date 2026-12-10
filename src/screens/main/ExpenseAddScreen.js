@@ -20,7 +20,7 @@ import Header from '../../components/common/Header';
 import CustomImagePicker from '../../components/common/ImagePicker';
 import { COLORS, SIZES } from '../../constants/theme';
 import { useLanguage } from '../../store/LanguageContext';
-import { getApiErrorMessage, showError, showSuccess } from '../../utils/alertService';
+import { getApiErrorMessage, showError, showErrorWithRetry, showSuccess } from '../../utils/alertService';
 import { formatDateForAPI, getCalendarDate, getCalendarDateISO } from '../../utils/dateFormatter';
 import { safeGoBack } from '../../utils/navigationHelpers';
 
@@ -311,15 +311,20 @@ const ExpenseAddScreen = ({ navigation }) => {
           { text: t('common.ok'), onPress: () => safeGoBack(navigation) },
         ]);
       } else {
-        showError(
+        showErrorWithRetry(
           t('common.error'),
           response?.message ||
             response?.error ||
             t('errors.somethingWentWrong'),
+          handleSubmit,
         );
       }
     } catch (error) {
-      showError(t('common.error'), getApiErrorMessage(error, t('errors.somethingWentWrong')));
+      showErrorWithRetry(
+        t('common.error'),
+        getApiErrorMessage(error, t('errors.somethingWentWrong')),
+        handleSubmit,
+      );
     } finally {
       setSubmitting(false);
     }

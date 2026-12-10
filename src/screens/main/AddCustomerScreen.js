@@ -4,7 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useRef, useState } from 'react';
 import { Image, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import apiClient from '../../api/apiClient';
+import apiServices from '../../api/services/apiServices';
 import Button from '../../components/common/Button';
 import Header from '../../components/common/Header';
 import ImagePreviewModal from '../../components/common/ImagePreviewModal';
@@ -12,9 +12,10 @@ import ImageProcessingLoader from '../../components/common/ImageProcessingLoader
 import Input from '../../components/common/Input';
 import { COLORS, SIZES } from '../../constants/theme';
 import { useLanguage } from '../../store/LanguageContext';
-import { getApiErrorMessage, showError, showSuccess, showWarning } from '../../utils/alertService';
+import { getApiErrorMessage, showError, showErrorWithRetry, showSuccess, showWarning } from '../../utils/alertService';
 import { guardAttendanceGatedEntry } from '../../utils/attendanceEntryGate';
 import { getDeviceId } from '../../utils/deviceId';
+import { buildImageFilePart } from '../../utils/formDataHelper';
 import { pickFromCamera, pickFromLibrary } from '../../utils/imagePickerHelper';
 import { safeGoBack } from '../../utils/navigationHelpers';
 
@@ -146,50 +147,38 @@ const AddCustomerScreen = ({ navigation }) => {
       formData.append('loan_start_at', new Date().toISOString().split('T')[0]);
       formData.append('device_id', deviceString);
 
-      if (customerPhoto) {
-        const photoUri = customerPhoto.uri;
-        const photoName = photoUri.split('/').pop();
-        formData.append('customer_photo', {
-          uri: photoUri,
-          name: photoName,
-          type: 'image/jpeg',
-        });
+      const photoPart = buildImageFilePart(customerPhoto, 'customer_photo.jpg');
+      if (photoPart) {
+        formData.append('customer_photo', photoPart);
       }
 
-      if (aadharImage) {
-        const aadharUri = aadharImage.uri;
-        const aadharName = aadharUri.split('/').pop();
-        formData.append('aadhar_image', {
-          uri: aadharUri,
-          name: aadharName,
-          type: 'image/jpeg',
-        });
+      const aadharPart = buildImageFilePart(aadharImage, 'aadhar_image.jpg');
+      if (aadharPart) {
+        formData.append('aadhar_image', aadharPart);
       }
 
-      const response = await apiClient.post('/api/v1/customer', formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
-      });
+      const responseData = await apiServices.customer.createCustomer(formData);
 
-      if (response.data.success) {
+      if (responseData?.success) {
         showSuccess(
           t('common.success'),
-          response.data.message || t('success.customerCreated') || 'Customer created successfully!',
+          responseData.message || t('success.customerCreated') || 'Customer created successfully!',
           [{ text: t('common.ok'), onPress: () => safeGoBack(navigation) }],
         );
       } else {
-        showError(
+        showErrorWithRetry(
           t('common.error'),
-          response.data.message ||
-            response.data.error ||
+          responseData?.message ||
+            responseData?.error ||
             t('errors.somethingWentWrong'),
+          handleSubmit,
         );
       }
     } catch (error) {
-      showError(
+      showErrorWithRetry(
         t('common.error'),
         getApiErrorMessage(error, t('errors.somethingWentWrong')),
+        handleSubmit,
       );
     } finally {
       setLoading(false);
@@ -302,7 +291,7 @@ const AddCustomerScreen = ({ navigation }) => {
               {customerPhoto ? (
                 <View style={styles.photoPreview}>
                   <TouchableOpacity activeOpacity={0.85} onPress={() => pickingImage !== 'customer' && setPreviewImage({ uri: customerPhoto.uri, title: 'Customer Photo' })} disabled={pickingImage === 'customer'}>
-                    <Image source={{ uri: customerPhoto.uri }} style={styles.photoImage} />
+                    <Image source={{ uri: customerPhoto.uri }} resizeMethod="resize" style={styles.photoImage} />
                     <View style={styles.previewHint}>
                       <Ionicons name="expand-outline" size={12} color={COLORS.white} />
                       <Text style={styles.previewHintText}>Preview</Text>
@@ -338,7 +327,7 @@ const AddCustomerScreen = ({ navigation }) => {
               {aadharImage ? (
                 <View style={styles.photoPreview}>
                   <TouchableOpacity activeOpacity={0.85} onPress={() => pickingImage !== 'aadhar' && setPreviewImage({ uri: aadharImage.uri, title: 'Aadhar Card Image' })} disabled={pickingImage === 'aadhar'}>
-                    <Image source={{ uri: aadharImage.uri }} style={styles.aadharImage} />
+                    <Image source={{ uri: aadharImage.uri }} resizeMethod="resize" style={styles.aadharImage} />
                     <View style={styles.previewHint}>
                       <Ionicons name="expand-outline" size={12} color={COLORS.white} />
                       <Text style={styles.previewHintText}>Preview</Text>

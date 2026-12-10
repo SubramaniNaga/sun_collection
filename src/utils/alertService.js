@@ -4,8 +4,8 @@
  * API error messages are shown when passed as message or via getApiErrorMessage().
  */
 
-import translations from "../translations/translations";
 import { getCurrentAppLanguage } from "../store/LanguageContext";
+import translations from "../translations/translations";
 import ErrorHandler, {
   ERROR_MESSAGES,
   ERROR_TYPES,
@@ -236,13 +236,13 @@ export function showAlert(config) {
     const { Alert } = require("react-native");
     Alert.alert(
       title ||
-        (type === "error"
-          ? "Error"
-          : type === "success"
-            ? "Success"
-            : type === "warning"
-              ? "Warning"
-              : "Notice"),
+      (type === "error"
+        ? "Error"
+        : type === "success"
+          ? "Success"
+          : type === "warning"
+            ? "Warning"
+            : "Notice"),
       message,
       buttons,
     );
@@ -271,12 +271,22 @@ export function showError(title, message, buttons) {
  * @param {{ ok?: string, retry?: string }} [labels]
  */
 export function showErrorWithRetry(title, message, onRetry, labels = {}) {
+  const lang = getCurrentAppLanguage();
+  const defaultOk =
+    translations?.[lang]?.common?.ok || translations?.en?.common?.ok || "OK";
+  const defaultRetry =
+    translations?.[lang]?.common?.retry ||
+    translations?.en?.common?.retry ||
+    "Retry";
+
   showError(title, message, [
-    { text: labels.ok || "OK", style: "cancel" },
+    { text: labels.ok || defaultOk, style: "cancel" },
     {
-      text: labels.retry || "Retry",
+      text: labels.retry || defaultRetry,
       onPress: () => {
-        if (typeof onRetry === "function") onRetry();
+        if (typeof onRetry === "function") {
+          setTimeout(() => onRetry(), 0);
+        }
       },
     },
   ]);
@@ -295,7 +305,7 @@ export function throwIfApiFailed(response, fallbackMessage = "Request failed") {
   ) {
     const err = new Error(
       String(response.message || response.error || fallbackMessage).trim() ||
-        fallbackMessage,
+      fallbackMessage,
     );
     err.response = {
       data: response,

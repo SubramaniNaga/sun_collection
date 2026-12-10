@@ -1,7 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useFocusEffect } from '@react-navigation/native';
-import * as Location from 'expo-location';
 import { StatusBar } from 'expo-status-bar';
 import { memo, useCallback, useDeferredValue, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Image, InteractionManager, Keyboard, Linking, Modal, NativeModules, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
@@ -18,19 +17,12 @@ import { DEBOUNCE_MS_DEFAULT } from '../../hooks/useDebouncedValue';
 import Collection from '../../models/Collection';
 import { useLanguage } from '../../store/LanguageContext';
 import { buildPaymentFormDataWithAadhar, useAadharCheck } from '../../utils/aadharCollectionHelper';
-import { getApiErrorMessage, showAlert, showError, showErrorWithRetry, showInfo, showSuccess, showWarning, throwIfApiFailed } from '../../utils/alertService';
+import { getApiErrorMessage, showError, showErrorWithRetry, showInfo, showSuccess, showWarning, throwIfApiFailed } from '../../utils/alertService';
 import { formatAmountPlain, formatCurrency } from '../../utils/amountFormatters';
 import { guardAttendanceGatedEntry } from '../../utils/attendanceEntryGate';
 import { formatDateForAPI, formatDisplayDate, formatDisplayDateWithDay, getCalendarDate, getCurrentDateString } from '../../utils/dateFormatter';
 import { safeGoBack } from '../../utils/navigationHelpers';
-
-const openIosAppSettings = async () => {
-  try {
-    await Linking.openURL('app-settings:');
-  } catch {
-    await Linking.openSettings();
-  }
-};
+import { capturePaymentLocation, confirmProceedWithoutLocation } from '../../utils/paymentLocationHelper';
 
 const formatAmount = (val) => {
   const num = parseFloat(val);
@@ -577,6 +569,10 @@ const CollectionScreen = ({ navigation }) => {
 
   const openPaymentModal = (collection) => {
     if (!guardAttendanceGatedEntry(t)) return;
+    if (activeTabRef.current === 'paid' || isAlreadyCollectedForSelectedDate(collection)) {
+      showInfo('', t('collection.alreadyCollectedToday'));
+      return;
+    }
     if (isSelectedDatePast) {
       showPastDateEdaiVaravuAlert(collection);
       return;
@@ -595,6 +591,11 @@ const CollectionScreen = ({ navigation }) => {
 
     const collection = item instanceof Collection ? item : new Collection(item);
 
+    if (activeTabRef.current === 'paid' || isAlreadyCollectedForSelectedDate(collection)) {
+      showInfo('', t('collection.alreadyCollectedToday'));
+      return;
+    }
+
     if (isSelectedDatePast) {
       showPastDateEdaiVaravuAlert(collection);
       return;
@@ -606,11 +607,6 @@ const CollectionScreen = ({ navigation }) => {
         showInfo('', t('collection.noBalanceToCollect'));
         return;
       }
-    }
-
-    if (isAlreadyCollectedForSelectedDate(collection)) {
-      showInfo('', t('collection.alreadyCollectedToday'));
-      return;
     }
 
     openPaymentModal(collection);
@@ -703,140 +699,6 @@ const CollectionScreen = ({ navigation }) => {
     return Object.keys(errors).length === 0;
   };
 
-  const getCurrentLocation = async (retryCount = 0) => {
-    try {
-      const promptLocationServicesDisabled = () =>
-        new Promise((resolve) => {
-          showAlert({
-            type: 'warning',
-            title: t('collection.locationServicesDisabled'),
-            message: `${t('collection.enableLocation')}\n\n${t('collection.enableLocationThenRetry')}`,
-            buttons: [
-              { text: t('common.cancel'), style: 'cancel', onPress: () => resolve('cancel') },
-              { text: t('collection.turnOnLocation'), onPress: () => resolve('turnOn') },
-              { text: t('common.retry'), onPress: () => resolve('retry') },
-            ],
-          });
-        });
-
-      let afterTurnOnNeedRetry = false;
-
-      for (; ;) {
-        const servicesEnabled = await Location.hasServicesEnabledAsync();
-        if (servicesEnabled && !afterTurnOnNeedRetry) {
-          break;
-        }
-
-        const action = await promptLocationServicesDisabled();
-        if (action === 'cancel') {
-          throw new Error('Location services are disabled - user cancelled');
-        }
-        if (action === 'turnOn') {
-          afterTurnOnNeedRetry = true;
-          if (Platform.OS === 'android') {
-            try {
-              await Location.enableNetworkProviderAsync();
-            } catch {
-              // User dismissed the system dialog or resolution failed
-            }
-          } else {
-            await openIosAppSettings();
-          }
-          continue;
-        }
-        if (action === 'retry') {
-          if (await Location.hasServicesEnabledAsync()) {
-            afterTurnOnNeedRetry = false;
-            break;
-          }
-          showWarning(t('collection.locationServicesDisabled'), t('collection.locationStillDisabled'));
-          continue;
-        }
-      }
-
-      let { status: permStatus } = await Location.getForegroundPermissionsAsync();
-      if (permStatus !== 'granted') {
-        const req = await Location.requestForegroundPermissionsAsync();
-        permStatus = req.status;
-      }
-
-      const promptPermissionDenied = () =>
-        new Promise((resolve) => {
-          showAlert({
-            type: 'warning',
-            title: t('collection.locationPermissionDenied'),
-            message: `${t('collection.enableLocationPermissionBody')}\n\n${t('collection.permissionThenRetry')}`,
-            buttons: [
-              { text: t('common.cancel'), style: 'cancel', onPress: () => resolve('cancel') },
-              { text: t('collection.openAppSettings'), onPress: () => resolve('settings') },
-              { text: t('common.retry'), onPress: () => resolve('retry') },
-            ],
-          });
-        });
-
-      let afterSettingsNeedRetry = false;
-
-      while (permStatus !== 'granted' || afterSettingsNeedRetry) {
-        const { status } = await Location.getForegroundPermissionsAsync();
-        if (status === 'granted' && !afterSettingsNeedRetry) {
-          break;
-        }
-
-        const action = await promptPermissionDenied();
-        if (action === 'cancel') {
-          throw new Error('Location permission denied - user cancelled');
-        }
-        if (action === 'settings') {
-          afterSettingsNeedRetry = true;
-          if (Platform.OS === 'ios') {
-            await openIosAppSettings();
-          } else {
-            await Linking.openSettings();
-          }
-          permStatus = (await Location.getForegroundPermissionsAsync()).status;
-          continue;
-        }
-        if (action === 'retry') {
-          permStatus = (await Location.getForegroundPermissionsAsync()).status;
-          if (permStatus === 'granted') {
-            afterSettingsNeedRetry = false;
-            break;
-          }
-          showWarning(t('collection.locationPermissionDenied'), t('collection.permissionStillDenied'));
-          continue;
-        }
-      }
-
-      // Get current location with retry logic
-      try {
-        const locationData = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.High,
-          timeout: 20000, // 20 seconds timeout
-          maximumAge: 10000, // Accept cached location up to 10 seconds old
-          mayShowUserSettingsDialog: Platform.OS === 'android',
-        });
-
-        return {
-          latitude: locationData.coords.latitude,
-          longitude: locationData.coords.longitude,
-        };
-      } catch (locationError) {
-        // If getting position fails, it might be because GPS is still acquiring signal
-        if (retryCount < 2) {
-          console.log('Location acquisition failed, retrying...');
-          await new Promise(resolve => setTimeout(resolve, 2000));
-          return getCurrentLocation(retryCount + 1);
-        }
-        throw locationError;
-      }
-    } catch (error) {
-      // Only log if it's not a user cancellation
-      if (!error.message?.includes('user cancelled')) {
-      }
-      throw error;
-    }
-  };
-
   const handleSubmitPayment = async () => {
     if (!guardAttendanceGatedEntry(t)) return;
 
@@ -854,7 +716,7 @@ const CollectionScreen = ({ navigation }) => {
       return;
     }
 
-    if (isAlreadyCollectedForSelectedDate(selectedCollection)) {
+    if (activeTabRef.current === 'paid' || isAlreadyCollectedForSelectedDate(selectedCollection)) {
       showInfo('', t('collection.alreadyCollectedToday'));
       return;
     }
@@ -866,33 +728,19 @@ const CollectionScreen = ({ navigation }) => {
       let longitude = null;
 
       try {
-        const location = await getCurrentLocation();
+        const location = await capturePaymentLocation({ t });
         latitude = location.latitude;
         longitude = location.longitude;
       } catch (locationError) {
-        // Check if user cancelled or if it's a permission/service issue
         const isUserCancelled = locationError.message?.includes('user cancelled');
 
         if (!isUserCancelled) {
-          // Ask user if they want to continue without location
-          const shouldContinue = await new Promise((resolve) => {
-            showAlert({
-              type: 'warning',
-              title: t('collection.locationError'),
-              message: t('collection.locationError'),
-              buttons: [
-                { text: t('common.cancel'), style: 'cancel', onPress: () => resolve(false) },
-                { text: t('common.ok'), onPress: () => resolve(true) },
-              ],
-            });
-          });
-
+          const shouldContinue = await confirmProceedWithoutLocation(t);
           if (!shouldContinue) {
             setIsSubmitting(false);
             return;
           }
         } else {
-          // User cancelled, stop submission
           setIsSubmitting(false);
           return;
         }
@@ -925,11 +773,12 @@ const CollectionScreen = ({ navigation }) => {
       const message = response?.message || response?.data?.message;
 
       if (!success) {
-        showError(
+        showErrorWithRetry(
           t('common.error'),
           message ||
             response?.error ||
             t('errors.somethingWentWrong'),
+          handleSubmitPayment,
         );
         return;
       }
@@ -944,7 +793,11 @@ const CollectionScreen = ({ navigation }) => {
         },
       ]);
     } catch (err) {
-      showError(t('common.error'), getApiErrorMessage(err, t('errors.somethingWentWrong')));
+      showErrorWithRetry(
+        t('common.error'),
+        getApiErrorMessage(err, t('errors.somethingWentWrong')),
+        handleSubmitPayment,
+      );
     } finally {
       setIsSubmitting(false);
     }

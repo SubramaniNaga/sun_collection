@@ -3,12 +3,14 @@ import { createDrawerNavigator } from '@react-navigation/drawer';
 import { NavigationContainer, useNavigation } from '@react-navigation/native';
 import { navigationRef, tryFlushNotificationNavigation } from './navigationRef';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, TouchableOpacity } from 'react-native';
 import CustomDrawerContent from '../components/navigation/CustomDrawerContent';
 import { applyAppBlockFromResponse, applyAttendanceFromResponse } from '../config/appToggles';
 import { COLORS, SIZES } from '../constants/theme';
+import { logCrashlytics } from '../utils/crashlytics';
 import { safeGoBack } from '../utils/navigationHelpers';
+import { recoverPendingCameraSessionIfAny } from '../utils/cameraRecovery';
 import { evaluateAppVersion } from '../utils/appVersionCheck';
 import LoginScreen from '../screens/auth/LoginScreen';
 import RegisterScreen from '../screens/auth/RegisterScreen';
@@ -273,6 +275,7 @@ const MainDrawer = () => (
 const AppNavigator = () => {
   const { isAuthenticated, loading } = useAuthContext();
   const [bootReady, setBootReady] = useState(false);
+  const lastRouteNameRef = useRef(null);
 
   useEffect(() => {
     if (loading) return;
@@ -314,6 +317,7 @@ const AppNavigator = () => {
   useEffect(() => {
     if (!loading && bootReady && isAuthenticated) {
       tryFlushNotificationNavigation();
+      void recoverPendingCameraSessionIfAny(navigationRef);
     }
   }, [loading, bootReady, isAuthenticated]);
 
@@ -321,10 +325,25 @@ const AppNavigator = () => {
     return null;
   }
 
+  const trackCurrentRoute = () => {
+    const routeName = navigationRef.getCurrentRoute()?.name;
+    if (routeName && routeName !== lastRouteNameRef.current) {
+      lastRouteNameRef.current = routeName;
+      logCrashlytics(`Screen: ${routeName}`);
+    }
+  };
+
   return (
     <NavigationContainer
       ref={navigationRef}
-      onReady={tryFlushNotificationNavigation}
+      onReady={() => {
+        trackCurrentRoute();
+        tryFlushNotificationNavigation();
+        if (!loading && bootReady && isAuthenticated) {
+          void recoverPendingCameraSessionIfAny(navigationRef);
+        }
+      }}
+      onStateChange={trackCurrentRoute}
     >
       {isAuthenticated ? <MainDrawer /> : <AuthStack />}
     </NavigationContainer>

@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_BASE_URL } from '../apiClient';
 import { getDeviceId } from '../../utils/deviceId';
+import { validateFormDataFiles } from '../../utils/formDataHelper';
 
 const AUDIO_TO_TEXT_PATH = '/audio/to-text';
 const REQUEST_TIMEOUT_MS = 60000;
@@ -90,9 +91,12 @@ export async function uploadAudioForTranscription(audioUri) {
   formData.append('audio', audioPartFromUri(audioUri));
 
   const headers = {
+    Accept: 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     device,
   };
+
+  await validateFormDataFiles(formData);
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);

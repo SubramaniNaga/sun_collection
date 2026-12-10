@@ -1,13 +1,20 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Location from "expo-location";
+import { Platform } from "react-native";
 import {
   ATTENDANCE,
   applyAttendanceFromResponse,
   isAttendanceCheckedIn,
 } from "../../config/appToggles";
+import { APP_VERSION } from "../../constants/appVersion";
 import { handleDelayProximityFromLocationResponse } from "../../utils/collectionOverlay";
+import { recordCrashlyticsError } from "../../utils/crashlytics";
 import { getServerDateTimeISO } from "../../utils/dateFormatter";
 import { getDeviceId } from "../../utils/deviceId";
+import {
+  buildImageFilePart,
+  validateFormDataFiles,
+} from "../../utils/formDataHelper";
 import { notifyLocationSendResult } from "../../utils/locationTrackingNotifications";
 import { registerForPushNotificationsAsync } from "../../utils/notifications";
 import { clearSession } from "../../utils/sessionManager";
@@ -20,44 +27,145 @@ const unpaidCollectionsInflight = new Map();
 const isFormDataPayload = (payload) =>
   typeof FormData !== "undefined" && payload instanceof FormData;
 
+const isSocketResetFailure = (nativeMessage, elapsedMs) => {
+  if (elapsedMs < 3000) return true;
+  return /EOFException|Broken pipe|Stream Closed|Connection reset|reset by peer|unexpected end of stream|ECONNRESET|EPIPE/i.test(
+    String(nativeMessage || ""),
+  );
+};
+
+const sendMultipartOnce = (method, fullUrl, path, formData, headers, timeoutMs) =>
+  new Promise((resolve, reject) => {
+    const startedAt = Date.now();
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, fullUrl);
+    xhr.timeout = timeoutMs;
+
+    Object.entries(headers).forEach(([key, value]) => {
+      if (value != null && value !== "") {
+        xhr.setRequestHeader(key, String(value));
+      }
+    });
+
+    xhr.onload = () => {
+      const text = typeof xhr.responseText === "string" ? xhr.responseText : "";
+      let data = {};
+      if (text) {
+        try {
+          data = JSON.parse(text);
+        } catch {
+          data = {};
+        }
+      }
+      console.log(
+        `📥 API RESPONSE [${method}][multipart]`,
+        path,
+        "| Status:",
+        xhr.status,
+        "| Data:",
+        JSON.stringify(data, null, 2),
+      );
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const err = new Error(data?.message || `HTTP ${xhr.status}`);
+        err.response = { status: xhr.status, data };
+        if (xhr.status >= 500) {
+          recordCrashlyticsError(err, `MultipartServerError:${xhr.status}`, {
+            method,
+            path,
+            status: xhr.status,
+          });
+        }
+        reject(err);
+        return;
+      }
+      resolve(data);
+    };
+
+    xhr.onerror = () => {
+      const elapsedMs = Date.now() - startedAt;
+      const nativeDetail =
+        (typeof xhr.responseText === "string" && xhr.responseText.trim()) ||
+        (typeof xhr.response === "string" && xhr.response.trim()) ||
+        "Network request failed";
+      const err = new Error("Network request failed");
+      err.nativeDetail = nativeDetail;
+      err.elapsedMs = elapsedMs;
+      err.isSocketReset =
+        xhr.status === 0 && isSocketResetFailure(nativeDetail, elapsedMs);
+      reject(err);
+    };
+
+    xhr.ontimeout = () => {
+      const err = new Error("Network request timed out");
+      err.name = "AbortError";
+      err.elapsedMs = Date.now() - startedAt;
+      reject(err);
+    };
+
+    xhr.send(formData);
+  });
+
 /**
- * Send a multipart FormData request using fetch so React Native generates the boundary header.
+ * Send a multipart FormData request using XMLHttpRequest (without setting Content-Type so
+ * RN generates the multipart boundary). Validates local file attachments beforehand, surfaces
+ * native OkHttp failure reasons, and retries once when a stale keep-alive socket drops.
  */
 const sendFormDataRequest = async (method, path, formData, timeoutMs = 30000) => {
+  await validateFormDataFiles(formData);
+
   const baseURL = apiClient.defaults?.baseURL || "";
   const fullUrl = `${baseURL}${path}`;
   const token = await AsyncStorage.getItem("authToken");
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const headers = {
+    Accept: "application/json",
+    "X-Client": "mobile",
+    "X-Platform": Platform.OS,
+    "X-App-Version": String(APP_VERSION),
+    ...(token && { Authorization: `Bearer ${token}` }),
+  };
 
   console.log(`📤 API REQUEST [${method}][multipart]`, fullUrl);
 
   try {
-    const response = await fetch(fullUrl, {
-      method,
-      headers: {
-        ...(token && { Authorization: `Bearer ${token}` }),
-      },
-      body: formData,
-      signal: controller.signal,
-    });
-    const data = await response.json().catch(() => ({}));
-    console.log(
-      `📥 API RESPONSE [${method}][multipart]`,
-      path,
-      "| Status:",
-      response.status,
-      "| Data:",
-      JSON.stringify(data, null, 2),
-    );
-    if (!response.ok) {
-      const err = new Error(data?.message || `HTTP ${response.status}`);
-      err.response = { status: response.status, data };
-      throw err;
+    return await sendMultipartOnce(method, fullUrl, path, formData, headers, timeoutMs);
+  } catch (error) {
+    if (error?.isSocketReset) {
+      if (__DEV__) {
+        console.warn(
+          `⚠️ [multipart] Stale socket / stream failure on ${method} ${path} after ${error.elapsedMs}ms (${error.nativeDetail}). Retrying on fresh connection...`,
+        );
+      }
+      try {
+        return await sendMultipartOnce(method, fullUrl, path, formData, headers, timeoutMs);
+      } catch (retryError) {
+        if (!retryError?.response) {
+          recordCrashlyticsError(retryError, "MultipartNetworkErrorAfterRetry", {
+            method,
+            path,
+            native_detail: retryError?.nativeDetail || retryError?.message || "",
+            elapsed_ms: retryError?.elapsedMs ?? 0,
+            is_timeout: retryError?.name === "AbortError",
+          });
+        }
+        throw retryError;
+      }
     }
-    return data;
-  } finally {
-    clearTimeout(timeoutId);
+
+    if (!error?.response) {
+      if (__DEV__) {
+        console.warn(
+          `⚠️ [multipart] Network failure on ${method} ${path}: ${error?.nativeDetail || error?.message}`,
+        );
+      }
+      recordCrashlyticsError(error, "MultipartNetworkError", {
+        method,
+        path,
+        native_detail: error?.nativeDetail || error?.message || "",
+        elapsed_ms: error?.elapsedMs ?? 0,
+        is_timeout: error?.name === "AbortError",
+      });
+    }
+    throw error;
   }
 };
 
@@ -457,19 +565,13 @@ export const apiServices = {
         console.log(
           "👤 API: createCustomer - POST",
           ENDPOINTS.CUSTOMER.CREATE,
-          "| FormData keys:",
-          [...formData.entries()].map(([k]) => k),
         );
-        const response = await apiClient.post(
+        return await sendFormDataRequest(
+          "POST",
           ENDPOINTS.CUSTOMER.CREATE,
           formData,
-          {
-            headers: {
-              "Content-Type": "multipart/form-data",
-            },
-          },
+          60000,
         );
-        return response.data;
       } catch (error) {
         if (__DEV__) console.warn("Create customer error:", error);
         throw error;
@@ -503,38 +605,8 @@ export const apiServices = {
         );
 
         const path = ENDPOINTS.CUSTOMER.CREATE_WITH_LOAN;
-        const baseURL = apiClient.defaults?.baseURL || "";
-        const fullUrl = `${baseURL}${path}`;
-        const token = await AsyncStorage.getItem("authToken");
-
-        const headers = {
-          ...(token && { Authorization: `Bearer ${token}` }),
-        };
-
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 60000);
-
-        const response = await fetch(fullUrl, {
-          method: "POST",
-          headers,
-          body: formData,
-          signal: controller.signal,
-        });
-
-        clearTimeout(timeoutId);
-
-        console.log(
-          "👤 createCustomerWithLoan - response status",
-          response.status,
-        );
-        const data = await response.json().catch(() => ({}));
+        const data = await sendFormDataRequest("POST", path, formData, 60000);
         console.log("👤 createCustomerWithLoan - response data", data);
-
-        if (!response.ok) {
-          const err = new Error(data?.message || `HTTP ${response.status}`);
-          err.response = { status: response.status, data };
-          throw err;
-        }
         return data;
       } catch (error) {
         if (__DEV__) console.warn("Create customer with loan error:", error);
@@ -620,23 +692,17 @@ export const apiServices = {
 
     updateCustomer: async (customerId, formData) => {
       try {
+        const path = ENDPOINTS.CUSTOMER.UPDATE(customerId);
         console.log(
           "👤 API: updateCustomer - PUT",
-          ENDPOINTS.CUSTOMER.UPDATE(customerId),
+          path,
           "| customerId:",
           customerId,
-          "| FormData keys:",
-          [...formData.entries()].map(([k]) => k),
         );
-        const response = await apiClient.put(
-          ENDPOINTS.CUSTOMER.UPDATE(customerId),
-          formData,
-          {
-            headers: {
-              "Content-Type": "multipart/form-data",
-            },
-          },
-        );
+        if (isFormDataPayload(formData)) {
+          return await sendFormDataRequest("PUT", path, formData, 60000);
+        }
+        const response = await apiClient.put(path, formData);
         return response.data;
       } catch (error) {
         if (__DEV__) console.warn("Update customer error:", error);
@@ -752,10 +818,45 @@ export const apiServices = {
           // timeout is 10s, which aborts a slow mobile response that Postman still receives.
           timeout: 60000,
         });
-       
+
         return response.data;
       } catch (error) {
         if (__DEV__) console.warn("Get NIP list error:", error);
+        throw error;
+      }
+    },
+
+    getNIPBalanceSum: async () => {
+      try {
+        const { branchId, lineIdsString } = await getLineAndBranchIds();
+
+        if (!branchId || !lineIdsString) {
+          throw new Error(
+            "Branch ID or Line ID not found. Please log in again.",
+          );
+        }
+
+        const params = {
+          branch_id: branchId || 1,
+          line_id: lineIdsString,
+        };
+        console.log(
+          "💰 API: getNIPBalanceSum - GET",
+          ENDPOINTS.LOAN.NIP_BALANCE_SUM,
+          "| params:",
+          JSON.stringify(params),
+        );
+        const response = await apiClient.get(ENDPOINTS.LOAN.NIP_BALANCE_SUM, {
+          params,
+          skipGlobalLoader: true,
+        });
+        console.log(
+          "💰 API: getNIPBalanceSum - Response:",
+          JSON.stringify(response.data, null, 2),
+        );
+        return response.data;
+      } catch (error) {
+        if (__DEV__) console.warn("Get NIP balance sum error:", error);
         throw error;
       }
     },
@@ -850,77 +951,25 @@ export const apiServices = {
       }
     },
 
+    createExistingCustomerLoan: async (customerId, formData) => {
+      try {
+        const path = ENDPOINTS.LOAN.EXISTING_CUSTOMER(customerId);
+        return await sendFormDataRequest("POST", path, formData, 60000);
+      } catch (error) {
+        if (__DEV__) console.warn("Create existing customer loan error:", error);
+        throw error;
+      }
+    },
+
     updateLoanGiven: async (loanId, formData) => {
       try {
         const path = ENDPOINTS.LOAN.GIVEN_UPDATE(loanId);
-        const baseURL = apiClient.defaults?.baseURL || "";
-        const fullUrl = `${baseURL}${path}`;
-        const token = await AsyncStorage.getItem("authToken");
-
-        console.log("💰 API: updateLoanGiven - PUT", path);
-        console.log("💰 API: updateLoanGiven - full URL", fullUrl);
-        console.log("💰 API: updateLoanGiven - loanId", loanId);
-
-        if (formData && typeof formData.forEach === "function") {
-          console.log(
-            "━━━━━━━━━━━━━━ [updateLoanGiven] FormData payload ━━━━━━━━━━━━",
-          );
-          formData.forEach((value, key) => {
-            if (
-              value != null &&
-              typeof value === "object" &&
-              "uri" in value &&
-              "name" in value &&
-              "type" in value
-            ) {
-              console.log(
-                `  ${key}: [FILE] name=${value.name}, type=${value.type}, uri=${typeof value.uri === "string" ? value.uri.substring(0, 80) + "..." : value.uri}`,
-              );
-            } else {
-              console.log(`  ${key}:`, value, `(type: ${typeof value})`);
-            }
-          });
-          console.log(
-            "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
-          );
-        }
-
-        const headers = {
-          ...(token && { Authorization: `Bearer ${token}` }),
-        };
-
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 30000);
-
-        const response = await fetch(fullUrl, {
-          method: "PUT",
-          headers,
-          body: formData,
-          signal: controller.signal,
-        });
-
-        clearTimeout(timeoutId);
-
-        console.log(
-          "💰 API: updateLoanGiven - response status",
-          response.status,
-        );
-        const data = await response.json().catch(() => ({}));
+        console.log("💰 API: updateLoanGiven - PUT", path, "| loanId:", loanId);
+        const data = await sendFormDataRequest("PUT", path, formData, 30000);
         console.log("💰 API: updateLoanGiven - response data", data);
-
-        if (!response.ok) {
-          const err = new Error(data?.message || `HTTP ${response.status}`);
-          err.response = { status: response.status, data };
-          throw err;
-        }
         return data;
       } catch (error) {
         if (__DEV__) console.warn("Update loan given error:", error);
-        if (__DEV__)
-          console.warn("Update loan given - error.message:", error?.message);
-        if (error.name === "AbortError") {
-          if (__DEV__) console.warn("Update loan given - request timed out");
-        }
         throw error;
       }
     },
@@ -1048,7 +1097,6 @@ export const apiServices = {
       try {
         const branchId = await AsyncStorage.getItem("branchId");
         const lineId = await AsyncStorage.getItem("lineId");
-        const token = await AsyncStorage.getItem("authToken");
 
         const formData = new FormData();
         formData.append("title", String(payload.title ?? ""));
@@ -1062,83 +1110,25 @@ export const apiServices = {
           formData.append("lineuser", String(payload.lineuser));
         }
 
-        if (payload.receiptImageUri) {
-          const uri =
-            typeof payload.receiptImageUri === "object"
-              ? payload.receiptImageUri?.uri
-              : payload.receiptImageUri;
-          if (uri) {
-            const name =
-              uri.split("/").pop()?.split("?")[0] || "receipt_image.png";
-            const type = (uri || "").toLowerCase().includes(".png")
-              ? "image/png"
-              : "image/jpeg";
-            formData.append("receipt_image", { uri, name, type });
-          }
+        const receiptPart = buildImageFilePart(
+          payload.receiptImageUri,
+          "receipt_image.jpg",
+        );
+        if (receiptPart) {
+          formData.append("receipt_image", receiptPart);
         }
 
-        const receiptUri = payload.receiptImageUri
-          ? typeof payload.receiptImageUri === "object"
-            ? payload.receiptImageUri?.uri
-            : payload.receiptImageUri
-          : null;
         console.log("💰 API: expense.create - POST", ENDPOINTS.EXPENSE.CREATE);
-        console.log(
-          "💰 API: expense.create - FormData fields:",
-          JSON.stringify(
-            {
-              title: payload.title ?? "",
-              category: payload.category ?? "",
-              amount: payload.amount ?? "",
-              date: payload.date ?? "",
-              description: payload.description ?? "",
-              branch_id: String(branchId ?? "1"),
-              line_id: String(lineId ?? "1"),
-              lineuser:
-                payload.lineuser != null && payload.lineuser !== ""
-                  ? String(payload.lineuser)
-                  : null,
-              receipt_image: receiptUri
-                ? {
-                    uri: receiptUri,
-                    name:
-                      receiptUri.split("/").pop()?.split("?")[0] ||
-                      "receipt_image.png",
-                  }
-                : null,
-            },
-            null,
-            2,
-          ),
+        const data = await sendFormDataRequest(
+          "POST",
+          ENDPOINTS.EXPENSE.CREATE,
+          formData,
+          30000,
         );
-
-        const path = ENDPOINTS.EXPENSE.CREATE;
-        const baseURL = apiClient.defaults?.baseURL || "";
-        const fullUrl = `${baseURL}${path}`;
-        const headers = { ...(token && { Authorization: `Bearer ${token}` }) };
-
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 30000);
-
-        const response = await fetch(fullUrl, {
-          method: "POST",
-          headers,
-          body: formData,
-          signal: controller.signal,
-        });
-
-        clearTimeout(timeoutId);
-        const data = await response.json().catch(() => ({}));
         console.log(
           "💰 API: expense.create - response:",
           JSON.stringify(data, null, 2),
         );
-
-        if (!response.ok) {
-          const err = new Error(data?.message || `HTTP ${response.status}`);
-          err.response = { status: response.status, data };
-          throw err;
-        }
         return data;
       } catch (error) {
         if (__DEV__) console.warn("Create expense error:", error);
@@ -1192,132 +1182,6 @@ export const apiServices = {
   },
 
   // Collection Services
-  collection: {
-    getCollectionList: async (params = {}) => {
-      try {
-        const { branchId, lineIdsString } = await getLineAndBranchIds();
-
-        if (!branchId) {
-          throw new Error("Branch ID not found. Please log in again.");
-        }
-        const {
-          customer_phone = "",
-          customer_name = "",
-          collection_date = "",
-          search = "",
-        } = params;
-        const searchTrimmed = typeof search === "string" ? search.trim() : "";
-        const requestParams = {
-          branch_id: branchId,
-          line_id: lineIdsString,
-          ...(customer_phone && { customer_phone }),
-          ...(customer_name && { customer_name }),
-          ...(collection_date && { collection_date }),
-          ...(searchTrimmed && { search: searchTrimmed }),
-        };
-        console.log(
-          "📋 API: getCollectionList - GET",
-          ENDPOINTS.COLLECTION.LIST,
-          "| params:",
-          JSON.stringify(requestParams, null, 2),
-        );
-        const response = await apiClient.get(ENDPOINTS.COLLECTION.LIST, {
-          params: requestParams,
-        });
-        const list =
-          response.data?.response ?? response.data?.data ?? response.data;
-        console.log(
-          "📋 API: getCollectionList - Response: data length:",
-          Array.isArray(list) ? list.length : "N/A",
-          "| full:",
-          JSON.stringify(response.data, null, 2),
-        );
-        return response.data;
-      } catch (error) {
-        if (__DEV__) console.warn("Get collection list error:", error);
-        throw error;
-      }
-    },
-
-    updateAmount: async (collectionId, payload) => {
-      try {
-        const path = ENDPOINTS.COLLECTION.UPDATE_AMOUNT(collectionId);
-        const baseURL = apiClient.defaults?.baseURL || "";
-        const fullUrl = `${baseURL}${path}`;
-        const token = await AsyncStorage.getItem("authToken");
-
-        console.log(
-          "📋 API: updateCollectionAmount - PUT",
-          fullUrl,
-          "| payload:",
-          JSON.stringify(payload, null, 2),
-        );
-
-        const response = await fetch(fullUrl, {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            ...(token && { Authorization: `Bearer ${token}` }),
-          },
-          body: JSON.stringify(payload),
-        });
-
-        const data = await response.json().catch(() => ({}));
-
-        if (!response.ok) {
-          const err = new Error(data?.message || `HTTP ${response.status}`);
-          err.response = { status: response.status, data };
-          throw err;
-        }
-
-        return data;
-      } catch (error) {
-        if (__DEV__) console.warn("Update collection amount error:", error);
-        throw error;
-      }
-    },
-
-    getCollectionHistory: async (params = {}) => {
-      try {
-        const { branchId, lineIdsString } = await getLineAndBranchIds();
-        if (!branchId) {
-          throw new Error("Branch ID not found. Please log in again.");
-        }
-        const { from_date = "", to_date = "", page = 1, limit = 10 } = params;
-        const requestParams = {
-          branch_id: branchId,
-          line_id: lineIdsString,
-          ...(from_date && { from_date }),
-          ...(to_date && { to_date }),
-          page,
-          limit,
-        };
-        console.log(
-          "📋 API: getCollectionHistory - GET",
-          ENDPOINTS.COLLECTION.HISTORY,
-          "| params:",
-          JSON.stringify(requestParams, null, 2),
-        );
-        const response = await apiClient.get(ENDPOINTS.COLLECTION.HISTORY, {
-          params: requestParams,
-        });
-        const data = response.data?.data || {};
-        console.log(
-          "📋 API: getCollectionHistory - Response: collections length:",
-          Array.isArray(data?.collections) ? data.collections.length : "N/A",
-          "| stats:",
-          JSON.stringify(data?.stats ?? {}),
-          "| pagination:",
-          JSON.stringify(response.data?.pagination ?? {}),
-        );
-        return response.data;
-      } catch (error) {
-        if (__DEV__) console.warn("Get collection history error:", error);
-        throw error;
-      }
-    },
-  },
-
   // App Services
   app: {
     getVersion: async (options = {}) => {
@@ -1363,7 +1227,7 @@ export const apiServices = {
           headers: clientHeaders,
           skipGlobalLoader: Boolean(options.skipGlobalLoader),
         });
-        // console.log('📊 API: getTodayStats - Response:', JSON.stringify(response.data, null, 2));
+        console.log('📊 API: getTodayStats - Response:', JSON.stringify(response.data, null, 2));
         return response.data;
       } catch (error) {
         throw error;
@@ -1508,7 +1372,7 @@ export const apiServices = {
           unpaidCollectionsInflight.delete(inflightKey);
         });
         const shared = request.then((response) => response.data);
-        shared.catch(() => {});
+        shared.catch(() => { });
         unpaidCollectionsInflight.set(inflightKey, shared);
         const response = await request;
 
@@ -1648,7 +1512,7 @@ export const apiServices = {
       try {
         const path = ENDPOINTS.COLLECTION.UPDATE_AMOUNT(collectionId);
         if (isFormDataPayload(payload)) {
-          const data = await sendFormDataRequest("PUT", path, payload);
+          const data = await sendFormDataRequest("PUT", path, payload, 30000);
           console.log(
             "📋 API: updateCollectionAmount (multipart) - Response:",
             JSON.stringify(data, null, 2),
@@ -1656,39 +1520,17 @@ export const apiServices = {
           return data;
         }
 
-        const baseURL = apiClient.defaults?.baseURL || "";
-        const fullUrl = `${baseURL}${path}`;
-        const token = await AsyncStorage.getItem("authToken");
-
         console.log(
           "📋 API: updateCollectionAmount - PUT",
-          fullUrl,
+          path,
           "| payload:",
           JSON.stringify(payload, null, 2),
         );
-
-        const response = await fetch(fullUrl, {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            ...(token && { Authorization: `Bearer ${token}` }),
-          },
-          body: JSON.stringify(payload),
+        const response = await apiClient.put(path, payload, {
+          skipGlobalLoader: true,
+          timeout: 30000,
         });
-
-        const data = await response.json().catch(() => ({}));
-
-        console.log("📋 API: updateCollectionAmount - FULL response:");
-        console.log("📋 HTTP status:", response.status, "| ok:", response.ok);
-        console.log(JSON.stringify(data, null, 2));
-
-        if (!response.ok) {
-          const err = new Error(data?.message || `HTTP ${response.status}`);
-          err.response = { status: response.status, data };
-          throw err;
-        }
-
-        return data;
+        return response.data;
       } catch (error) {
         if (__DEV__) console.warn("Update collection amount error:", error);
         throw error;
@@ -1997,67 +1839,7 @@ export const apiServices = {
     markPresent: async (formData) => {
       try {
         const path = ENDPOINTS.ATTENDANCE.MARK;
-        const baseURL = apiClient.defaults?.baseURL || "";
-        const fullUrl = `${baseURL}${path}`;
-        const token = await AsyncStorage.getItem("authToken");
-
-        console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-        console.log("📤 API REQUEST [POST]", token + " \n " + fullUrl);
-        if (formData && typeof formData.forEach === "function") {
-          const keys = [];
-          formData.forEach((_, key) => keys.push(key));
-          console.log(
-            "📤 Request body: FormData (multipart), keys:",
-            keys.join(", "),
-          );
-          formData.forEach((value, key) => {
-            if (
-              value != null &&
-              typeof value === "object" &&
-              "uri" in value &&
-              "name" in value
-            ) {
-              console.log(
-                `📤   ${key}: [FILE] name=${value.name}, type=${value.type || "n/a"}, uri=${
-                  typeof value.uri === "string"
-                    ? value.uri.substring(0, 70) + "..."
-                    : value.uri
-                }`,
-              );
-            } else {
-              console.log(`📤   ${key}:`, value);
-            }
-          });
-        }
-        console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-
-        // Use fetch so RN sets multipart boundary (axios Content-Type breaks file uploads)
-        const response = await fetch(fullUrl, {
-          method: "POST",
-          headers: {
-            ...(token && { Authorization: `Bearer ${token}` }),
-          },
-          body: formData,
-        });
-
-        const data = await response.json().catch(() => ({}));
-
-        console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-        console.log(
-          "📥 API RESPONSE [POST]",
-          path,
-          "| Status:",
-          response.status,
-        );
-        console.log("📥 Response data:", JSON.stringify(data, null, 2));
-        console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-
-        if (!response.ok) {
-          const err = new Error(data?.message || `HTTP ${response.status}`);
-          err.response = { status: response.status, data };
-          throw err;
-        }
-        return data;
+        return await sendFormDataRequest("POST", path, formData, 30000);
       } catch (error) {
         if (__DEV__) console.warn("Mark attendance error:", error);
         throw error;
@@ -2177,7 +1959,7 @@ export const apiServices = {
           error?.response?.data?.attendance?.allow_location === 0;
         const notCheckedIn =
           msg ===
-            "Location tracking allowed only after check-in and before checkout" ||
+          "Location tracking allowed only after check-in and before checkout" ||
           error?.response?.data?.user_allow_location === 0 ||
           error?.response?.data?.attendance?.user_allow_location === 0;
 

@@ -12,9 +12,12 @@ import com.facebook.react.ReactHost
 import com.facebook.react.common.ReleaseLevel
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint
 import com.facebook.react.defaults.DefaultReactNativeHost
+import com.facebook.react.modules.network.OkHttpClientProvider
 
 import expo.modules.ApplicationLifecycleDispatcher
 import expo.modules.ReactNativeHostWrapper
+import java.util.concurrent.TimeUnit
+import okhttp3.ConnectionPool
 
 class MainApplication : Application(), ReactApplication {
 
@@ -41,6 +44,14 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
+    // Backend Apache closes idle keep-alive sockets after 5s; evict pooled OkHttp sockets at 3s
+    // so multipart FormData uploads never write onto a half-closed connection.
+    OkHttpClientProvider.setOkHttpClientFactory {
+      OkHttpClientProvider.createClientBuilder(this@MainApplication)
+        .connectionPool(ConnectionPool(5, 3, TimeUnit.SECONDS))
+        .retryOnConnectionFailure(true)
+        .build()
+    }
     DefaultNewArchitectureEntryPoint.releaseLevel = try {
       ReleaseLevel.valueOf(BuildConfig.REACT_NATIVE_RELEASE_LEVEL.uppercase())
     } catch (e: IllegalArgumentException) {

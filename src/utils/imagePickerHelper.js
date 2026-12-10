@@ -6,19 +6,20 @@ import { compressImageAssetIfNeeded } from './imageCompression';
  * Safe options for expo-image-picker that work on Android and iOS.
  * - Uses string 'images' for mediaTypes (SDK accepts MediaType | MediaType[]).
  * - allowsEditing: false  — disables the built-in crop/edit UI.
- * - quality: 0.5          — compresses the image to ~50% to reduce upload size.
+ * - quality: 1            — lets Android use RawImageExporter (file copy, zero full-res
+ *                           Java bitmap allocation); imageCompression.js resizes & compresses once.
  * - legacy: true on Android for library so selection from file system works.
  */
 const getCameraOptions = () => ({
   mediaTypes: 'images',
   allowsEditing: false,
-  quality: 0.5,
+  quality: 1,
 });
 
 const getLibraryOptions = () => ({
   mediaTypes: 'images',
   allowsEditing: false,
-  quality: 0.5,
+  quality: 1,
   ...(Platform.OS === 'android' && { legacy: true }),
 });
 

@@ -5,6 +5,7 @@ import { Image, Pressable, Text, TouchableOpacity, View } from 'react-native';
 import { COLORS, SIZES } from '../../constants/theme';
 import { useLanguage } from '../../store/LanguageContext';
 import { showAlert, showError, showWarning } from '../../utils/alertService';
+import { recordCrashlyticsError } from '../../utils/crashlytics';
 import { pickFromCamera, pickFromLibrary } from '../../utils/imagePickerHelper';
 import ImagePreviewModal from './ImagePreviewModal';
 import ImageProcessingLoader from './ImageProcessingLoader';
@@ -54,6 +55,7 @@ const CustomImagePicker = forwardRef(({
       }
     } catch (error) {
       if (__DEV__) console.warn('Image picker error:', error?.message ?? error);
+      recordCrashlyticsError(error, 'ImagePickerError', { source });
       showError('Error', error?.message || 'Failed to pick image. Please try again.');
       return false;
     } finally {
@@ -108,6 +110,7 @@ const CustomImagePicker = forwardRef(({
           <TouchableOpacity activeOpacity={0.85} onPress={() => !picking && setPreviewVisible(true)} disabled={picking}>
             <Image
               source={{ uri: image.uri }}
+              resizeMethod="resize"
               style={{
                 width: '100%',
                 height: 200,
