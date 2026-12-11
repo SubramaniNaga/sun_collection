@@ -659,6 +659,23 @@ const LoanScreen = ({ navigation, route }) => {
                   {(loanDetails?.customer_phone || loan?.customer_phone) ?? "—"}
                 </Text>
               </View>
+              {(() => {
+                const additionalPhone =
+                  loanDetails?.additional_customer_phone ??
+                  loan?.additional_customer_phone ??
+                  loanDetails?.additional_customer_number ??
+                  loan?.additional_customer_number;
+                const trimmed = additionalPhone != null ? String(additionalPhone).trim() : "";
+                if (!trimmed) return null;
+                return (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>
+                      {t("customer.additionalNumber")}
+                    </Text>
+                    <Text style={styles.detailValue}>{trimmed}</Text>
+                  </View>
+                );
+              })()}
               <View style={styles.detailRow}>
                 <Text style={styles.detailLabel}>
                   {t("customer.customerNo")}

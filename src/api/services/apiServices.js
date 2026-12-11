@@ -664,6 +664,10 @@ export const apiServices = {
         const response = await apiClient.get(ENDPOINTS.CUSTOMER.SEARCH, {
           params,
         });
+        console.log(
+          "👤 API: searchCustomer - Response:",
+          JSON.stringify(response.data, null, 2),
+        );
         return response.data;
       } catch (error) {
         if (__DEV__) console.warn("Search customer error:", error);

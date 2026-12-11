@@ -54,6 +54,7 @@ class Collection {
     // Customer fields
     this.customerName = data.customer_name || null;
     this.customerPhone = data.customer_phone || null;
+    this.additionalCustomerPhone = data.additional_customer_phone ?? data.additional_number ?? null;
     this.customerNo = data.customer_no || null;
     this.customerAddress = data.customer_address || null;
     this.customerPhoto = data.customer_photo || null;

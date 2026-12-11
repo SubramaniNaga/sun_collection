@@ -125,6 +125,28 @@ const shouldAskLoanRenewal = (response) => (
   || isLoanStatusEligibleForRenewal(getLoanStatusFromPaymentResponse(response))
 );
 
+const sanitizePhoneDigits = (raw) => {
+  const digits = String(raw ?? '').replace(/[^0-9]/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return digits.slice(2);
+  }
+  return digits.slice(0, 10);
+};
+
+const validateIndianMobile = (raw, t, { required = false } = {}) => {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) {
+    return required ? t('customer.phoneRequired') : null;
+  }
+  if (!/^\d{10}$/.test(cleaned)) {
+    return t('customer.phoneInvalid');
+  }
+  if (!/^[6-9]/.test(cleaned)) {
+    return t('customer.phoneInvalidStart');
+  }
+  return null;
+};
+
 /** Same agent defaults as CustomerWithLoanScreen (AsyncStorage + loginResponse). */
 const resolveAgentLoanDefaults = async (options = []) => {
   const empty = { loanTypeId: '', loanPeriod: '', disableType: false, disablePeriod: false };
@@ -204,6 +226,8 @@ const IntermediateIncomeScreen = ({ navigation }) => {
   const remarksFieldYRef = useRef(0);
   const loanAmountRef = useRef(null);
   const loanPeriodRef = useRef(null);
+  const renewalCustomerPhoneRef = useRef(null);
+  const renewalAdditionalPhoneRef = useRef(null);
   const aathayamRef = useRef(null);
   const magimaiRef = useRef(null);
   const [loanTypePickerOpen, setLoanTypePickerOpen] = useState(false);
@@ -229,6 +253,8 @@ const IntermediateIncomeScreen = ({ navigation }) => {
   const [renewalCollection, setRenewalCollection] = useState(null);
   const [loanTypeOptions, setLoanTypeOptions] = useState([]);
   const [loanTypeId, setLoanTypeId] = useState('');
+  const [renewalCustomerPhone, setRenewalCustomerPhone] = useState('');
+  const [renewalAdditionalPhone, setRenewalAdditionalPhone] = useState('');
   const [loanAmount, setLoanAmount] = useState('');
   const [loanPeriod, setLoanPeriod] = useState('');
   const [aathayamAmount, setAathayamAmount] = useState('');
@@ -535,6 +561,8 @@ const IntermediateIncomeScreen = ({ navigation }) => {
   const openRenewalForm = async (collection) => {
     setRenewalCollection(collection);
     setRenewalErrors({});
+    setRenewalCustomerPhone(sanitizePhoneDigits(collection?.customerPhone));
+    setRenewalAdditionalPhone(sanitizePhoneDigits(collection?.additionalCustomerPhone));
     const agent = await resolveAgentLoanDefaults(loanTypeOptions);
     setLoanTypeId(agent.loanTypeId);
     setLoanPeriod(agent.loanPeriod);
@@ -668,10 +696,20 @@ const IntermediateIncomeScreen = ({ navigation }) => {
   const closeRenewalForm = () => {
     setShowRenewalForm(false);
     setRenewalCollection(null);
+    setRenewalCustomerPhone('');
+    setRenewalAdditionalPhone('');
     setRenewalErrors({});
     setIsLoanTypeDisabled(false);
     setIsLoanPeriodDisabled(false);
     fetchList(1, false, true);
+  };
+
+  const handleRenewalPhoneChange = (setter, errorKey) => (text) => {
+    const numericValue = String(text || '').replace(/[^0-9]/g, '').slice(0, 10);
+    setter(numericValue);
+    if (renewalErrors[errorKey]) {
+      setRenewalErrors((prev) => ({ ...prev, [errorKey]: null }));
+    }
   };
 
   const handleRenewalFeeChange = (setter, errorKey) => (text) => {
@@ -686,6 +724,15 @@ const IntermediateIncomeScreen = ({ navigation }) => {
   const validateRenewalForm = () => {
     const errors = {};
     if (!loanTypeId) errors.loanTypeId = t('customer.selectLoanType');
+    const phoneError = validateIndianMobile(renewalCustomerPhone, t, { required: true });
+    if (phoneError) errors.customerPhone = phoneError;
+    const cleanAdditional = String(renewalAdditionalPhone || '').trim();
+    const additionalError = validateIndianMobile(cleanAdditional, t, { required: false });
+    if (additionalError) {
+      errors.additionalNumber = additionalError;
+    } else if (cleanAdditional && cleanAdditional === String(renewalCustomerPhone || '').trim()) {
+      errors.additionalNumber = t('customer.additionalNumberSameAsPhone');
+    }
     if (!String(loanAmount).trim() || Number(loanAmount) <= 0) {
       errors.loanAmount = t('customer.enterLoanAmount');
     }
@@ -718,8 +765,12 @@ const IntermediateIncomeScreen = ({ navigation }) => {
 
     setRenewalSubmitting(true);
     try {
+      const cleanCustomerPhone = String(renewalCustomerPhone || '').trim();
+      const cleanAdditionalPhone = String(renewalAdditionalPhone || '').trim();
       const payload = {
         customer_id: Number(customerId),
+        customer_phone: cleanCustomerPhone,
+        ...(cleanAdditionalPhone ? { additional_customer_phone: cleanAdditionalPhone } : {}),
         loan_amount: Number(loanAmount),
         loan_period: Number(loanPeriod),
         loantype_id: Number(loanTypeId),
@@ -867,7 +918,7 @@ const IntermediateIncomeScreen = ({ navigation }) => {
               if (navOpenedRef.current === 'loanType') {
                 navOpenedRef.current = null;
                 setTimeout(
-                  () => (isLoanPeriodDisabled ? loanAmountRef : loanPeriodRef).current?.focus(),
+                  () => (isLoanPeriodDisabled ? renewalCustomerPhoneRef : loanPeriodRef).current?.focus(),
                   300
                 );
               }
@@ -895,6 +946,39 @@ const IntermediateIncomeScreen = ({ navigation }) => {
             error={renewalErrors.loanPeriod}
             disabled={isLoanPeriodDisabled}
             required
+            returnKeyType="next"
+            blurOnSubmit={false}
+            submitBehavior="submit"
+            onSubmitEditing={() => renewalCustomerPhoneRef.current?.focus()}
+          />
+          <Input
+            ref={renewalCustomerPhoneRef}
+            label={t('customer.customerPhone')}
+            value={renewalCustomerPhone}
+            onChangeText={handleRenewalPhoneChange(setRenewalCustomerPhone, 'customerPhone')}
+            placeholder={language === 'en' ? '10 digit mobile number' : '10 இலக்க மொபைல் எண்ணை'}
+            keyboardType="number-pad"
+            autoCapitalize="none"
+            autoCorrect={false}
+            maxLength={10}
+            error={renewalErrors.customerPhone}
+            required
+            returnKeyType="next"
+            blurOnSubmit={false}
+            submitBehavior="submit"
+            onSubmitEditing={() => renewalAdditionalPhoneRef.current?.focus()}
+          />
+          <Input
+            ref={renewalAdditionalPhoneRef}
+            label={t('customer.additionalNumber')}
+            value={renewalAdditionalPhone}
+            onChangeText={handleRenewalPhoneChange(setRenewalAdditionalPhone, 'additionalNumber')}
+            placeholder={language === 'en' ? '10 digit mobile number (optional)' : '10 இலக்க கூடுதல் எண் (விருப்பத்தேர்வு)'}
+            keyboardType="number-pad"
+            autoCapitalize="none"
+            autoCorrect={false}
+            maxLength={10}
+            error={renewalErrors.additionalNumber}
             returnKeyType="next"
             blurOnSubmit={false}
             submitBehavior="submit"
