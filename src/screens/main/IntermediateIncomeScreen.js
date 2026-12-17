@@ -345,6 +345,24 @@ const IntermediateIncomeScreen = ({ navigation }) => {
         const options = mapLoanTypesToOptions(types);
         setLoanTypeOptions(options);
 
+        // Prefer the loan type of the loan being renewed (e.g., Weekly) over the agent's login default.
+        const collectionTypeId =
+          renewalCollection?.loanTypeId != null ? String(renewalCollection.loanTypeId) : '';
+        const matchedFromCollection =
+          findLoanTypeOption(options, collectionTypeId) ||
+          findLoanTypeOption(options, renewalCollection?.loanTypeName);
+
+        if (matchedFromCollection) {
+          const nextPeriod =
+            matchedFromCollection.loanPeriod ||
+            (renewalCollection?.loanPeriod != null ? String(renewalCollection.loanPeriod) : '');
+          setLoanTypeId(matchedFromCollection.value);
+          setLoanPeriod(nextPeriod);
+          setIsLoanTypeDisabled(false);
+          setIsLoanPeriodDisabled(Boolean(matchedFromCollection.loanPeriod));
+          return;
+        }
+
         const agent = await resolveAgentLoanDefaults(options);
         if (cancelled) return;
         if (agent.loanTypeId) {
@@ -352,22 +370,6 @@ const IntermediateIncomeScreen = ({ navigation }) => {
           setLoanPeriod(agent.loanPeriod);
           setIsLoanTypeDisabled(agent.disableType);
           setIsLoanPeriodDisabled(agent.disablePeriod);
-          return;
-        }
-
-        if (prefill_data && renewalCollection) {
-          const typeId = renewalCollection?.loanTypeId != null ? String(renewalCollection.loanTypeId) : '';
-          const matchedOption =
-            findLoanTypeOption(options, typeId) ||
-            findLoanTypeOption(options, renewalCollection?.loanTypeName);
-          if (matchedOption) {
-            setLoanTypeId(matchedOption.value);
-            setLoanPeriod(
-              matchedOption.loanPeriod ||
-              (renewalCollection?.loanPeriod != null ? String(renewalCollection.loanPeriod) : ''),
-            );
-            setIsLoanPeriodDisabled(Boolean(matchedOption.loanPeriod));
-          }
         }
       })
       .catch((err) => {
@@ -687,7 +689,13 @@ const IntermediateIncomeScreen = ({ navigation }) => {
   };
 
   const handleRenewalPhoneChange = (setter, errorKey) => (text) => {
-    const numericValue = String(text || '').replace(/[^0-9]/g, '').slice(0, 10);
+    const numericValue = String(text || '').replace(/[^0-9]/g, '');
+    if (numericValue.length > 0 && parseInt(numericValue[0], 10) <= 5) {
+      return;
+    }
+    if (numericValue.length > 10) {
+      return;
+    }
     setter(numericValue);
     if (renewalErrors[errorKey]) {
       setRenewalErrors((prev) => ({ ...prev, [errorKey]: null }));

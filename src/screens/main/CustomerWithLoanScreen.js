@@ -683,7 +683,6 @@ const CustomerWithLoanScreen = ({ navigation }) => {
           }
           const steps = ['loanType', 'loanPeriod'];
           if (ctx.isWeeklyLoanType) steps.push('registerDay');
-          steps.push('phone', 'name', 'address', 'city', 'loanAmount', 'aathayam', 'magimai');
           steps.push('phone', 'additionalNumber', 'name', 'address', 'city', 'loanAmount', 'aathayam', 'magimai');
           return steps;
         };
