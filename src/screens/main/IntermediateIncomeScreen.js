@@ -1,5 +1,4 @@
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -38,6 +37,7 @@ import { getApiErrorMessage, showAlert, showError, showErrorWithRetry, showInfo,
 import { clampAmountAgainstLimit, exceedsAmountLimit, formatAmountPlain, formatCurrency } from '../../utils/amountFormatters';
 import { guardAttendanceGatedEntry } from '../../utils/attendanceEntryGate';
 import { getRegisterDayNameFromDate } from '../../utils/dateFormatter';
+import { findLoanTypeOption, mapLoanTypesToOptions, resolveAgentLoanDefaults } from '../../utils/loanTypeHelper';
 import { safeGoBack } from '../../utils/navigationHelpers';
 import { capturePaymentLocation, confirmProceedWithoutLocation } from '../../utils/paymentLocationHelper';
 
@@ -147,49 +147,6 @@ const validateIndianMobile = (raw, t, { required = false } = {}) => {
   return null;
 };
 
-/** Same agent defaults as CustomerWithLoanScreen (AsyncStorage + loginResponse). */
-const resolveAgentLoanDefaults = async (options = []) => {
-  const empty = { loanTypeId: '', loanPeriod: '', disableType: false, disablePeriod: false };
-  try {
-    const storedLoanType = await AsyncStorage.getItem('loanType');
-    const storedLoanPeriod = await AsyncStorage.getItem('loanPeriod');
-    if (storedLoanType) {
-      return {
-        loanTypeId: storedLoanType,
-        loanPeriod: storedLoanPeriod || '',
-        disableType: true,
-        disablePeriod: Boolean(storedLoanPeriod),
-      };
-    }
-
-    const loginResponse = await AsyncStorage.getItem('loginResponse');
-    if (!loginResponse) return empty;
-    const loginData = JSON.parse(loginResponse);
-    const loginLoanType = loginData?.data?.loan_type;
-    const loginLoanPeriod = loginData?.data?.loan_period;
-    if (!loginLoanType) return empty;
-
-    const matchingLoanType = options.find(
-      (option) => String(option.label).toLowerCase() === String(loginLoanType).toLowerCase(),
-    );
-    if (!matchingLoanType) return empty;
-
-    await AsyncStorage.setItem('loanType', matchingLoanType.value);
-    const isDaily = String(loginLoanType).toLowerCase() === 'daily';
-    if (isDaily && loginLoanPeriod) {
-      await AsyncStorage.setItem('loanPeriod', String(loginLoanPeriod));
-    }
-    return {
-      loanTypeId: matchingLoanType.value,
-      loanPeriod: loginLoanPeriod ? String(loginLoanPeriod) : '',
-      disableType: true,
-      disablePeriod: Boolean(loginLoanPeriod),
-    };
-  } catch {
-    return empty;
-  }
-};
-
 const KEYBOARD_FALLBACK_HEIGHT = 280;
 
 const IntermediateIncomeScreen = ({ navigation }) => {
@@ -252,6 +209,7 @@ const IntermediateIncomeScreen = ({ navigation }) => {
   const [showRenewalForm, setShowRenewalForm] = useState(false);
   const [renewalCollection, setRenewalCollection] = useState(null);
   const [loanTypeOptions, setLoanTypeOptions] = useState([]);
+  const [loanTypesLoading, setLoanTypesLoading] = useState(false);
   const [loanTypeId, setLoanTypeId] = useState('');
   const [renewalCustomerPhone, setRenewalCustomerPhone] = useState('');
   const [renewalAdditionalPhone, setRenewalAdditionalPhone] = useState('');
@@ -377,20 +335,52 @@ const IntermediateIncomeScreen = ({ navigation }) => {
   }, [fetchList]);
 
   useEffect(() => {
+    if (!showRenewalForm) return undefined;
     let cancelled = false;
-    apiServices.loan.getLoanTypes()
-      .then((types) => {
-        if (cancelled || !Array.isArray(types)) return;
-        setLoanTypeOptions(types.map((item) => ({
-          label: item.loan_type ?? String(item.id),
-          value: String(item.id),
-        })));
+    setLoanTypesLoading(true);
+    apiServices.loan
+      .getLoanTypesByLine()
+      .then(async (types) => {
+        if (cancelled) return;
+        const options = mapLoanTypesToOptions(types);
+        setLoanTypeOptions(options);
+
+        const agent = await resolveAgentLoanDefaults(options);
+        if (cancelled) return;
+        if (agent.loanTypeId) {
+          setLoanTypeId(agent.loanTypeId);
+          setLoanPeriod(agent.loanPeriod);
+          setIsLoanTypeDisabled(agent.disableType);
+          setIsLoanPeriodDisabled(agent.disablePeriod);
+          return;
+        }
+
+        if (prefill_data && renewalCollection) {
+          const typeId = renewalCollection?.loanTypeId != null ? String(renewalCollection.loanTypeId) : '';
+          const matchedOption =
+            findLoanTypeOption(options, typeId) ||
+            findLoanTypeOption(options, renewalCollection?.loanTypeName);
+          if (matchedOption) {
+            setLoanTypeId(matchedOption.value);
+            setLoanPeriod(
+              matchedOption.loanPeriod ||
+              (renewalCollection?.loanPeriod != null ? String(renewalCollection.loanPeriod) : ''),
+            );
+            setIsLoanPeriodDisabled(Boolean(matchedOption.loanPeriod));
+          }
+        }
       })
-      .catch(() => {
-        if (!cancelled) setLoanTypeOptions([]);
+      .catch((err) => {
+        if (!cancelled) {
+          setLoanTypeOptions([]);
+          showError(t('common.error'), getApiErrorMessage(err, t('customer.loadingLoanTypes')));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoanTypesLoading(false);
       });
     return () => { cancelled = true; };
-  }, []);
+  }, [showRenewalForm, renewalCollection, t]);
 
   const loadMore = useCallback(() => {
     if (loading || loadingMore || !pagination.hasNextPage || loadMoreLockRef.current) return;
@@ -558,28 +548,17 @@ const IntermediateIncomeScreen = ({ navigation }) => {
     return Object.keys(errors).length === 0;
   };
 
-  const openRenewalForm = async (collection) => {
+  const openRenewalForm = (collection) => {
     setRenewalCollection(collection);
     setRenewalErrors({});
     setRenewalCustomerPhone(sanitizePhoneDigits(collection?.customerPhone));
     setRenewalAdditionalPhone(sanitizePhoneDigits(collection?.additionalCustomerPhone));
-    const agent = await resolveAgentLoanDefaults(loanTypeOptions);
-    setLoanTypeId(agent.loanTypeId);
-    setLoanPeriod(agent.loanPeriod);
-    setIsLoanTypeDisabled(agent.disableType);
-    setIsLoanPeriodDisabled(agent.disablePeriod);
+    setLoanTypeId('');
+    setLoanPeriod('');
+    setIsLoanTypeDisabled(false);
+    setIsLoanPeriodDisabled(false);
 
     if (prefill_data) {
-      if (!agent.loanTypeId) {
-        const typeId = collection?.loanTypeId != null ? String(collection.loanTypeId) : '';
-        const matchedByName = loanTypeOptions.find(
-          (opt) => String(opt.label).toLowerCase() === String(collection?.loanTypeName || '').toLowerCase(),
-        );
-        setLoanTypeId(typeId || matchedByName?.value || '');
-      }
-      if (!agent.loanPeriod) {
-        setLoanPeriod(collection?.loanPeriod != null ? String(collection.loanPeriod) : '');
-      }
       setLoanAmount(collection?.loanAmount != null ? formatAmountPlain(collection.loanAmount) : '');
       setAathayamAmount(collection?.processingFees != null ? formatAmountPlain(collection.processingFees) : '');
       setMagimaiAmount(collection?.intrestAmount != null ? formatAmountPlain(collection.intrestAmount) : '');
@@ -698,6 +677,9 @@ const IntermediateIncomeScreen = ({ navigation }) => {
     setRenewalCollection(null);
     setRenewalCustomerPhone('');
     setRenewalAdditionalPhone('');
+    setLoanTypeId('');
+    setLoanPeriod('');
+    setLoanTypesLoading(false);
     setRenewalErrors({});
     setIsLoanTypeDisabled(false);
     setIsLoanPeriodDisabled(false);
@@ -915,16 +897,27 @@ const IntermediateIncomeScreen = ({ navigation }) => {
             value={loanTypeId}
             onValueChange={(value) => {
               setLoanTypeId(value);
+              const matched = findLoanTypeOption(loanTypeOptions, value);
+              const nextPeriod = matched?.loanPeriod || '';
+              setLoanPeriod(nextPeriod);
+              const nextPeriodDisabled = Boolean(nextPeriod);
+              setIsLoanPeriodDisabled(nextPeriodDisabled);
+              setRenewalErrors((prev) => ({
+                ...prev,
+                ...(prev.loanTypeId ? { loanTypeId: null } : {}),
+                ...(nextPeriod && prev.loanPeriod ? { loanPeriod: null } : {}),
+              }));
               if (navOpenedRef.current === 'loanType') {
                 navOpenedRef.current = null;
                 setTimeout(
-                  () => (isLoanPeriodDisabled ? renewalCustomerPhoneRef : loanPeriodRef).current?.focus(),
+                  () => (nextPeriodDisabled ? renewalCustomerPhoneRef : loanPeriodRef).current?.focus(),
                   300
                 );
               }
             }}
             items={loanTypeOptions}
-            placeholder={t('customer.selectLoanType')}
+            placeholder={loanTypesLoading ? t('customer.loadingLoanTypes') : t('customer.selectLoanType')}
+            loading={loanTypesLoading}
             error={renewalErrors.loanTypeId}
             editable={!isLoanTypeDisabled}
             required

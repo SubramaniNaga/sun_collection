@@ -41,6 +41,7 @@ export const ENDPOINTS = {
     NIP_COLLECTION: "/nip-collection",
     GIVEN_UPDATE: (id) => `/loan/given/${id}`,
     TYPES: "/loan-type/active/list",
+    TYPES_BY_LINE: "/loan-type/active/list-by-line",
     DETAILS: (id) => `/loan/details/${id}`,
     RENEWAL: "/loan/renewal",
     EXISTING_CUSTOMER: (id) => `/loan/existing-customer/${id}`,

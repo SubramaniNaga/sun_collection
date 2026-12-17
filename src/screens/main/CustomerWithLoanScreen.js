@@ -27,6 +27,7 @@ import { clearPendingCameraDraft, consumeRestoredCameraDraft, savePendingCameraD
 import { getRegisterDayNameFromDate } from '../../utils/dateFormatter';
 import { buildImageFilePart } from '../../utils/formDataHelper';
 import { pickFromCamera, pickFromLibrary } from '../../utils/imagePickerHelper';
+import { findLoanTypeOption, mapLoanTypesToOptions, resolveAgentLoanDefaults } from '../../utils/loanTypeHelper';
 import { safeGoBack } from '../../utils/navigationHelpers';
 
 const sanitizePhoneDigits = (raw) => {
@@ -158,6 +159,10 @@ const CustomerWithLoanScreen = ({ navigation }) => {
   const [loanTypesLoading, setLoanTypesLoading] = useState(false);
   const [isLoanTypeDisabled, setIsLoanTypeDisabled] = useState(false);
   const [isLoanPeriodDisabled, setIsLoanPeriodDisabled] = useState(false);
+  const loanTypeOptionsRef = useRef([]);
+  const loanTypeIdRef = useRef('');
+  loanTypeOptionsRef.current = loanTypeOptions;
+  loanTypeIdRef.current = loanTypeId;
 
   // File states
   const [aadharImage, setAadharImage] = useState(null);
@@ -323,82 +328,62 @@ const CustomerWithLoanScreen = ({ navigation }) => {
       return () => { cancelled = true; };
     }, []),
   );
-  // Fetch loan types from API (New + Existing customer forms)
+  // Fetch loan types from API when New or Existing loan creation form appears
   useEffect(() => {
+    const isNewFormVisible = customerType === 'New';
+    const isExistingFormVisible = customerType === 'Existing' && showExistingLoanForm;
+    const needsFallbackForExistingSearch =
+      customerType === 'Existing' && !showExistingLoanForm && loanTypeOptionsRef.current.length === 0;
+
+    if (!isNewFormVisible && !isExistingFormVisible && !needsFallbackForExistingSearch) {
+      return undefined;
+    }
+
     let cancelled = false;
     setLoanTypesLoading(true);
     apiServices.loan
-      .getLoanTypes()
-      .then((list) => {
-        if (!cancelled && Array.isArray(list)) {
-          const options = list.map((item) => ({
-            label: item.loan_type ?? String(item.id),
-            value: String(item.id),
-          }));
-          setLoanTypeOptions(options);
+      .getLoanTypesByLine()
+      .then(async (list) => {
+        if (cancelled) return;
+        const options = mapLoanTypesToOptions(list);
+        setLoanTypeOptions(options);
 
-          if (customerType !== 'New') return;
-
-          // Load stored loan data and handle login response (New customer only)
-          const loadStoredLoanData = async () => {
-            try {
-              const storedLoanType = await AsyncStorage.getItem('loanType');
-              const storedLoanPeriod = await AsyncStorage.getItem('loanPeriod');
-
-              // If no stored data, try to get from login response
-              if (!storedLoanType) {
-                const loginResponse = await AsyncStorage.getItem('loginResponse');
-                if (loginResponse) {
-                  const loginData = JSON.parse(loginResponse);
-                  const loginLoanType = loginData?.data?.loan_type;
-                  const loginLoanPeriod = loginData?.data?.loan_period;
-
-                  if (loginLoanType) {
-                    // Find matching loan type from API list
-                    const matchingLoanType = options.find(option =>
-                      option.label.toLowerCase() === loginLoanType.toLowerCase()
-                    );
-
-                    if (matchingLoanType) {
-                      if (!restoredFromCameraRef.current) {
-                        setLoanTypeId(matchingLoanType.value);
-                      }
-                      setIsLoanTypeDisabled(true);
-
-                      // Store for future use
-                      await AsyncStorage.setItem('loanType', matchingLoanType.value);
-
-                      // For daily loans, set and disable period
-                      if (loginLoanType.toLowerCase() === 'daily' && loginLoanPeriod) {
-                        if (!restoredFromCameraRef.current) {
-                          setLoanPeriod(loginLoanPeriod);
-                        }
-                        setIsLoanPeriodDisabled(true);
-                        await AsyncStorage.setItem('loanPeriod', loginLoanPeriod);
-                      }
-                    }
-                  }
-                }
-              } else {
-                // Use stored data if available
-                if (!restoredFromCameraRef.current) {
-                  setLoanTypeId(storedLoanType);
-                }
-                setIsLoanTypeDisabled(true);
-                if (storedLoanPeriod) {
-                  if (!restoredFromCameraRef.current) {
-                    setLoanPeriod(storedLoanPeriod);
-                  }
-                  setIsLoanPeriodDisabled(true);
-                }
+        if (customerType === 'New') {
+          const defaults = await resolveAgentLoanDefaults(options);
+          if (cancelled) return;
+          if (defaults.loanTypeId) {
+            if (!restoredFromCameraRef.current) {
+              setLoanTypeId(defaults.loanTypeId);
+              if (defaults.loanPeriod) {
+                setLoanPeriod(defaults.loanPeriod);
               }
-            } catch {
-              // Non-blocking: loan type list still usable without stored defaults
             }
-          };
-
-          loadStoredLoanData();
+            setIsLoanTypeDisabled(defaults.disableType);
+            setIsLoanPeriodDisabled(defaults.disablePeriod);
+          }
+          return;
         }
+
+        // Existing customer flow: preserve user-selected loan type or fall back to agent default,
+        // and always sync loanPeriod from the active loan type entry.
+        const currentSelected = findLoanTypeOption(options, loanTypeIdRef.current);
+        if (currentSelected) {
+          if (!restoredFromCameraRef.current && currentSelected.loanPeriod) {
+            setLoanPeriod(currentSelected.loanPeriod);
+          }
+          setIsLoanTypeDisabled(false);
+          setIsLoanPeriodDisabled(Boolean(currentSelected.loanPeriod));
+          return;
+        }
+
+        const defaults = await resolveAgentLoanDefaults(options);
+        if (cancelled) return;
+        if (!restoredFromCameraRef.current && defaults.loanTypeId) {
+          setLoanTypeId(defaults.loanTypeId);
+          setLoanPeriod(defaults.loanPeriod);
+        }
+        setIsLoanTypeDisabled(false);
+        setIsLoanPeriodDisabled(Boolean(defaults.loanPeriod));
       })
       .catch((err) => {
         if (!cancelled) {
@@ -410,38 +395,37 @@ const CustomerWithLoanScreen = ({ navigation }) => {
         if (!cancelled) setLoanTypesLoading(false);
       });
     return () => { cancelled = true; };
-  }, [customerType, t]);
-
-  const existingLoanTypeOptions = useMemo(
-    () => loanTypeOptions.filter((option) => {
-      const lower = String(option.label).toLowerCase();
-      return lower === 'daily' || lower === 'weekly';
-    }),
-    [loanTypeOptions],
-  );
+  }, [customerType, showExistingLoanForm, searchedCustomerId, t]);
 
   useEffect(() => {
-    if (customerType !== 'Existing') return;
+    if (customerType !== 'Existing' || showExistingLoanForm) return undefined;
+    if (loanTypeOptionsRef.current.length === 0) return undefined;
     let cancelled = false;
     const loadDefaults = async () => {
-      try {
-        const storedLoanType = await AsyncStorage.getItem('loanType');
-        const storedLoanPeriod = await AsyncStorage.getItem('loanPeriod');
+      const currentSelected = findLoanTypeOption(loanTypeOptionsRef.current, loanTypeIdRef.current);
+      if (currentSelected) {
         if (!cancelled) {
-          if (!restoredFromCameraRef.current) {
-            if (storedLoanType) setLoanTypeId(storedLoanType);
-            if (storedLoanPeriod) setLoanPeriod(storedLoanPeriod);
+          if (!restoredFromCameraRef.current && currentSelected.loanPeriod) {
+            setLoanPeriod(currentSelected.loanPeriod);
           }
           setIsLoanTypeDisabled(false);
-          setIsLoanPeriodDisabled(false);
+          setIsLoanPeriodDisabled(Boolean(currentSelected.loanPeriod));
         }
-      } catch {
-        // Non-blocking defaults for existing-customer flow
+        return;
+      }
+      const defaults = await resolveAgentLoanDefaults(loanTypeOptionsRef.current);
+      if (!cancelled) {
+        if (!restoredFromCameraRef.current && defaults.loanTypeId) {
+          setLoanTypeId(defaults.loanTypeId);
+          setLoanPeriod(defaults.loanPeriod);
+        }
+        setIsLoanTypeDisabled(false);
+        setIsLoanPeriodDisabled(Boolean(defaults.loanPeriod));
       }
     };
     loadDefaults();
     return () => { cancelled = true; };
-  }, [customerType]);
+  }, [customerType, showExistingLoanForm]);
 
   const runCustomerSearch = useCallback(async (query) => {
     const q = (query || existingSearch || '').trim();
@@ -472,7 +456,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
       if (loanTypeId) {
         filters.loan_type = String(loanTypeId);
       }
-      const selectedLabel = loanTypeOptions.find((o) => o.value === loanTypeId)?.label ?? '';
+      const selectedLabel = loanTypeOptionsRef.current.find((o) => o.value === loanTypeId)?.label ?? '';
       const loanTypeFilter = String(selectedLabel).toLowerCase();
       if (loanTypeFilter === 'weekly' && registerDay) {
         filters.register_day = registerDay;
@@ -507,7 +491,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
     } finally {
       setSearchLoading(false);
     }
-  }, [existingSearch, loanTypeId, loanTypeOptions, registerDay, resetExistingLoanEntryFields, t]);
+  }, [existingSearch, loanTypeId, registerDay, resetExistingLoanEntryFields, t]);
 
   useEffect(() => {
     if (customerType !== 'Existing') return;
@@ -787,6 +771,24 @@ const CustomerWithLoanScreen = ({ navigation }) => {
           if (navOpenedRef.current !== step) return;
           navOpenedRef.current = null;
           setTimeout(() => goToNextFrom(step), 300);
+        };
+
+        const handleLoanTypeSelect = (value) => {
+          setLoanTypeId(value);
+          const matched = findLoanTypeOption(loanTypeOptionsRef.current, value);
+          if (matched?.loanPeriod) {
+            setLoanPeriod(matched.loanPeriod);
+            setIsLoanPeriodDisabled(true);
+          } else {
+            setLoanPeriod('');
+            setIsLoanPeriodDisabled(false);
+          }
+          setErrors((prev) => ({
+            ...prev,
+            ...(prev.loanTypeId ? { loanTypeId: null } : {}),
+            ...(matched?.loanPeriod && prev.loanPeriod ? { loanPeriod: null } : {}),
+          }));
+          continueIfOpenedByNav('loanType');
         };
 
         const validateIndianMobile = (raw, { required = false } = {}) => {
@@ -1164,7 +1166,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
               const addressPart = buildImageFilePart(addressProof, 'address_proof.jpg');
               if (addressPart) formData.append('address_proof', addressPart);
 
-              console.log('📤 CustomerWithLoan POST payload', {
+              console.log('📤 CustomerWithLoan POST payload', JSON.stringify({
                 endpoint: '/api/v1/customer/with-loan',
                 fields: {
                   customer_type: isExisting ? 'existing' : 'new',
@@ -1198,7 +1200,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                   address_proof: !isExisting ? addressPart?.name || null : null,
                 },
                 note: 'branch_id & line_id also re-appended in apiServices from AsyncStorage as strings.',
-              });
+              }, null, 2));
 
               const response = await apiServices.customer.createCustomerWithLoan(formData);
               const success = response?.success !== false && (response?.status !== 400 && response?.status !== 500);
@@ -1392,6 +1394,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                     setAadharImage(null);
                     setRegisterDay('');
                     setLoanTypeId('');
+                    setLoanPeriod('');
                   }}
                 >
                   <View style={[styles.radioCircle, customerType === 'Existing' && styles.radioCircleActive]}>
@@ -1426,10 +1429,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                       <FormPicker
                         label={t('customer.loanType')}
                         value={loanTypeId}
-                        onValueChange={(value) => {
-                          setLoanTypeId(value);
-                          continueIfOpenedByNav('loanType');
-                        }}
+                        onValueChange={handleLoanTypeSelect}
                         items={loanTypeOptions}
                         placeholder={loanTypesLoading ? t('customer.loadingLoanTypes') || 'Loading...' : (language === 'en' ? 'Select loan type' : 'கடன் வகையை தேர்ந்தெடுக்கவும்')}
                         error={errors.loanTypeId}
@@ -1627,15 +1627,10 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                         <FormPicker
                           label={t('customer.loanType')}
                           value={loanTypeId}
-                          onValueChange={(value) => {
-                            setLoanTypeId(value);
-                            if (errors.loanTypeId) {
-                              setErrors((prev) => ({ ...prev, loanTypeId: null }));
-                            }
-                            continueIfOpenedByNav('loanType');
-                          }}
-                          items={existingLoanTypeOptions}
+                          onValueChange={handleLoanTypeSelect}
+                          items={loanTypeOptions}
                           placeholder={loanTypesLoading ? t('customer.loadingLoanTypes') : t('customer.selectLoanType')}
+                          loading={loanTypesLoading}
                           error={errors.loanTypeId}
                           style={styles.existingPickerCompact}
                           onOpen={ensureCheckedInForInteraction}

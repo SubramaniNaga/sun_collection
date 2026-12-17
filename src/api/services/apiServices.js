@@ -110,6 +110,41 @@ const sendMultipartOnce = (method, fullUrl, path, formData, headers, timeoutMs) 
  * RN generates the multipart boundary). Validates local file attachments beforehand, surfaces
  * native OkHttp failure reasons, and retries once when a stale keep-alive socket drops.
  */
+const serializeFormDataForLog = (formData) => {
+  const result = {};
+  const recordEntry = (key, value) => {
+    const formatted =
+      value != null &&
+      typeof value === "object" &&
+      "uri" in value &&
+      "name" in value
+        ? {
+            file: true,
+            name: value.name,
+            type: value.type || "n/a",
+            uri:
+              typeof value.uri === "string"
+                ? `${value.uri.substring(0, 70)}${value.uri.length > 70 ? "..." : ""}`
+                : value.uri,
+          }
+        : value;
+    if (key in result) {
+      result[key] = Array.isArray(result[key])
+        ? [...result[key], formatted]
+        : [result[key], formatted];
+    } else {
+      result[key] = formatted;
+    }
+  };
+
+  if (typeof formData?.forEach === "function") {
+    formData.forEach((value, key) => recordEntry(key, value));
+  } else if (Array.isArray(formData?._parts)) {
+    formData._parts.forEach(([key, value]) => recordEntry(key, value));
+  }
+  return result;
+};
+
 const sendFormDataRequest = async (method, path, formData, timeoutMs = 30000) => {
   await validateFormDataFiles(formData);
 
@@ -598,15 +633,16 @@ export const apiServices = {
         console.log(
           "👤 API: createCustomerWithLoan - POST",
           ENDPOINTS.CUSTOMER.CREATE_WITH_LOAN,
-          "| branch_id:",
-          branchIdNum,
-          "| line_id:",
-          lineIdNum,
+          "| payload:",
+          JSON.stringify(serializeFormDataForLog(formData), null, 2),
         );
 
         const path = ENDPOINTS.CUSTOMER.CREATE_WITH_LOAN;
         const data = await sendFormDataRequest("POST", path, formData, 60000);
-        console.log("👤 createCustomerWithLoan - response data", data);
+        console.log(
+          "👤 createCustomerWithLoan - response data:",
+          JSON.stringify(data, null, 2),
+        );
         return data;
       } catch (error) {
         if (__DEV__) console.warn("Create customer with loan error:", error);
@@ -879,6 +915,37 @@ export const apiServices = {
       }
     },
 
+    getLoanTypesByLine: async (params = {}) => {
+      try {
+        const { branchId, lineIdsString } = await getLineAndBranchIds();
+        const requestParams = {
+          branch_id: params.branch_id ?? branchId ?? "1",
+          line_id: params.line_id ?? lineIdsString ?? "1",
+        };
+        console.log(
+          "💰 API: getLoanTypesByLine - GET",
+          ENDPOINTS.LOAN.TYPES_BY_LINE,
+          "| params:",
+          requestParams,
+        );
+        const response = await apiClient.get(ENDPOINTS.LOAN.TYPES_BY_LINE, {
+          params: requestParams,
+          skipGlobalLoader: true,
+        });
+        console.log(
+          "💰 API: getLoanTypesByLine - Response JSON:",
+          JSON.stringify(response.data, null, 2),
+        );
+        const data = response.data?.data ?? response.data;
+        const list = Array.isArray(data) ? data : [];
+        console.log("💰 API: getLoanTypesByLine - Response: count:", list.length);
+        return list;
+      } catch (error) {
+        if (__DEV__) console.warn("Get loan types by line error:", error);
+        throw error;
+      }
+    },
+
     getLoanDetails: async (loanId, options = {}) => {
       try {
         console.log(
@@ -958,6 +1025,12 @@ export const apiServices = {
     createExistingCustomerLoan: async (customerId, formData) => {
       try {
         const path = ENDPOINTS.LOAN.EXISTING_CUSTOMER(customerId);
+        console.log(
+          "👤 API: createExistingCustomerLoan - POST",
+          path,
+          "| payload:",
+          JSON.stringify(serializeFormDataForLog(formData), null, 2),
+        );
         return await sendFormDataRequest("POST", path, formData, 60000);
       } catch (error) {
         if (__DEV__) console.warn("Create existing customer loan error:", error);
