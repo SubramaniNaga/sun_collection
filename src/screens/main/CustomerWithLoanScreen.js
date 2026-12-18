@@ -888,8 +888,15 @@ const CustomerWithLoanScreen = ({ navigation }) => {
             return true;
           };
 
+          const handleLoanAmountChange = (text) => {
+            const digitsOnly = String(text ?? '').replace(/[^0-9]/g, '');
+            setLoanAmount(digitsOnly);
+            if (errors.loanAmount) setErrors((prev) => ({ ...prev, loanAmount: null }));
+          };
+
           const handleFeeAmountChange = (setter, errorKey) => (text) => {
-            const { value, exceeded, limit } = clampAmountAgainstLimit(text, loanAmount);
+            const digitsOnly = String(text ?? '').replace(/[^0-9]/g, '');
+            const { value, exceeded, limit } = clampAmountAgainstLimit(digitsOnly, loanAmount);
             setter(value);
             setErrors((prev) => ({
               ...prev,
@@ -1554,10 +1561,10 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                         ref={loanAmountRef}
                         label={t('customer.loanAmount')}
                         value={loanAmount}
-                        onChangeText={setLoanAmount}
+                        onChangeText={handleLoanAmountChange}
                         onFocus={handleFieldFocus('loanAmount', loanAmountRef)}
                         placeholder={language === 'en' ? 'Enter amount' : 'தொகையை உள்ளிடவும்'}
-                        keyboardType="numeric"
+                        keyboardType="number-pad"
                         error={errors.loanAmount}
                         required
                         returnKeyType="next"
@@ -1576,7 +1583,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                         onFocus={handleFieldFocus('aathayam', aathayamRef)}
                         placeholder={language === 'en' ? 'Enter amount' : 'தொகையை உள்ளிடவும்'}
                         placeholderTextColor={COLORS.text.tertiary}
-                        keyboardType="decimal-pad"
+                        keyboardType="number-pad"
                         error={errors.aathayamAmount}
                         required
                         returnKeyType="next"
@@ -1595,7 +1602,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                         onFocus={handleFieldFocus('magimai', magimaiRef)}
                         placeholder={language === 'en' ? 'Enter amount' : 'தொகையை உள்ளிடவும்'}
                         placeholderTextColor={COLORS.text.tertiary}
-                        keyboardType="decimal-pad"
+                        keyboardType="number-pad"
                         error={errors.magimaiAmount}
                         required
                         returnKeyType="done"
@@ -1783,13 +1790,10 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                             ref={loanAmountRef}
                             label={t('customer.loanAmount')}
                             value={loanAmount}
-                            onChangeText={(text) => {
-                              setLoanAmount(text);
-                              if (errors.loanAmount) setErrors((prev) => ({ ...prev, loanAmount: null }));
-                            }}
+                            onChangeText={handleLoanAmountChange}
                             onFocus={handleFieldFocus('loanAmount', loanAmountRef)}
                             placeholder={language === 'en' ? 'Enter amount' : 'தொகையை உள்ளிடவும்'}
-                            keyboardType="numeric"
+                            keyboardType="number-pad"
                             error={errors.loanAmount}
                             required
                             returnKeyType="next"
@@ -1809,7 +1813,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                             onChangeText={handleFeeAmountChange(setAathayamAmount, 'aathayamAmount')}
                             onFocus={handleFieldFocus('aathayam', aathayamRef)}
                             placeholder={language === 'en' ? 'Enter amount' : 'தொகையை உள்ளிடவும்'}
-                            keyboardType="decimal-pad"
+                            keyboardType="number-pad"
                             error={errors.aathayamAmount}
                             required
                             returnKeyType="done"
@@ -1826,7 +1830,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                             onChangeText={handleFeeAmountChange(setMagimaiAmount, 'magimaiAmount')}
                             onFocus={handleFieldFocus('magimai', magimaiRef)}
                             placeholder={language === 'en' ? 'Enter amount' : 'தொகையை உள்ளிடவும்'}
-                            keyboardType="decimal-pad"
+                            keyboardType="number-pad"
                             error={errors.magimaiAmount}
                             required
                             returnKeyType="next"

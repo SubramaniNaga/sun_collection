@@ -702,8 +702,17 @@ const IntermediateIncomeScreen = ({ navigation }) => {
     }
   };
 
+  const handleRenewalLoanAmountChange = (text) => {
+    const digitsOnly = String(text ?? '').replace(/[^0-9]/g, '');
+    setLoanAmount(digitsOnly);
+    if (renewalErrors.loanAmount) {
+      setRenewalErrors((prev) => ({ ...prev, loanAmount: null }));
+    }
+  };
+
   const handleRenewalFeeChange = (setter, errorKey) => (text) => {
-    const { value, exceeded, limit } = clampAmountAgainstLimit(text, loanAmount);
+    const digitsOnly = String(text ?? '').replace(/[^0-9]/g, '');
+    const { value, exceeded, limit } = clampAmountAgainstLimit(digitsOnly, loanAmount);
     setter(value);
     setRenewalErrors((prev) => ({
       ...prev,
@@ -989,9 +998,9 @@ const IntermediateIncomeScreen = ({ navigation }) => {
             ref={loanAmountRef}
             label={t('customer.loanAmount')}
             value={loanAmount}
-            onChangeText={setLoanAmount}
+            onChangeText={handleRenewalLoanAmountChange}
             placeholder={t('customer.enterLoanAmount')}
-            keyboardType="numeric"
+            keyboardType="number-pad"
             error={renewalErrors.loanAmount}
             required
             returnKeyType="next"
@@ -1005,7 +1014,7 @@ const IntermediateIncomeScreen = ({ navigation }) => {
             value={aathayamAmount}
             onChangeText={handleRenewalFeeChange(setAathayamAmount, 'aathayamAmount')}
             placeholder={language === 'en' ? 'Enter amount' : t('collection.enterAmount')}
-            keyboardType="decimal-pad"
+            keyboardType="number-pad"
             error={renewalErrors.aathayamAmount}
             required
             returnKeyType="next"
@@ -1019,7 +1028,7 @@ const IntermediateIncomeScreen = ({ navigation }) => {
             value={magimaiAmount}
             onChangeText={handleRenewalFeeChange(setMagimaiAmount, 'magimaiAmount')}
             placeholder={language === 'en' ? 'Enter amount' : t('collection.enterAmount')}
-            keyboardType="decimal-pad"
+            keyboardType="number-pad"
             error={renewalErrors.magimaiAmount}
             required
             returnKeyType={isWeeklyLoanType ? 'next' : 'done'}
