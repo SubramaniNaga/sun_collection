@@ -837,7 +837,16 @@ export const apiServices = {
             "Branch ID or Line ID not found. Please log in again.",
           );
         }
-        const { search = "", page = 1, limit = 20, nip_type } = params;
+        const {
+          search = "",
+          page = 1,
+          limit = 20,
+          nip_type,
+          register_day = "",
+          loantype_id,
+        } = params;
+        const registerDay =
+          register_day != null ? String(register_day).trim() : "";
         const requestParams = {
           branch_id: branchId || 1,
           line_id: lineIdsString,
@@ -845,19 +854,25 @@ export const apiServices = {
           page,
           limit,
           ...(nip_type != null && nip_type !== "" ? { nip_type } : {}),
+          ...(loantype_id != null && loantype_id !== "" ? { loantype_id } : {}),
+          ...(registerDay ? { register_day: registerDay } : {}),
         };
-        // console.log(
-        //   "🔗 API: getNIPList - GET",
-        //   ENDPOINTS.LOAN.NIP,
-        //   "| params:",
-        //   JSON.stringify(requestParams, null, 2),
-        // );
+        console.log(
+          "🔗 API: getNIPList - GET",
+          ENDPOINTS.LOAN.NIP,
+          "| params:",
+          JSON.stringify(requestParams, null, 2),
+        );
         const response = await apiClient.get(ENDPOINTS.LOAN.NIP, {
           params: requestParams,
           // Home and NIP tab counts request up to 500 rows. The shared client
           // timeout is 10s, which aborts a slow mobile response that Postman still receives.
           timeout: 60000,
         });
+        console.log(
+          "🔗 API: getNIPList - Response:",
+          JSON.stringify(response.data, null, 2),
+        );
 
         return response.data;
       } catch (error) {
@@ -962,6 +977,33 @@ export const apiServices = {
         return response.data;
       } catch (error) {
         if (__DEV__) console.warn("Get loan details error:", error);
+        throw error;
+      }
+    },
+
+    validateLoan: async ({ type, loan_id, customer_id }) => {
+      try {
+        const payload = {
+          type,
+          ...(loan_id != null && loan_id !== "" ? { loan_id: String(loan_id) } : {}),
+          ...(customer_id != null && customer_id !== "" ? { customer_id: String(customer_id) } : {}),
+        };
+        console.log(
+          "🪪 API: validateLoan - POST",
+          ENDPOINTS.LOAN.VALIDATE,
+          "| payload:",
+          JSON.stringify(payload, null, 2),
+        );
+        const response = await apiClient.post(ENDPOINTS.LOAN.VALIDATE, payload, {
+          skipGlobalLoader: true,
+        });
+        console.log(
+          "🪪 API: validateLoan - Response:",
+          JSON.stringify(response.data, null, 2),
+        );
+        return response.data;
+      } catch (error) {
+        if (__DEV__) console.warn("Validate loan error:", error);
         throw error;
       }
     },
@@ -1396,6 +1438,8 @@ export const apiServices = {
         console.log(
           "📋 API: getRegisteredDayCollections - Response: data length:",
           Array.isArray(list) ? list.length : "N/A",
+          "| full:",
+          JSON.stringify(response.data, null, 2),
         );
         return response.data;
       } catch (error) {

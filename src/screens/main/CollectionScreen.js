@@ -11,6 +11,7 @@ import AadharImageField from '../../components/common/AadharImageField';
 import Header from '../../components/common/Header';
 import ListLoadError from '../../components/common/ListLoadError';
 import PaginationListFooter from '../../components/common/PaginationListFooter';
+import ProfileImage from '../../components/common/ProfileImage';
 import VoiceMicButton from '../../components/common/VoiceMicButton';
 import { COLORS, SIZES } from '../../constants/theme';
 import { DEBOUNCE_MS_DEFAULT } from '../../hooks/useDebouncedValue';
@@ -175,6 +176,7 @@ const CollectionScreen = ({ navigation }) => {
     totalRecords: 0,
   });
   const searchDebounceRef = useRef(null);
+  const [isSearchPending, setIsSearchPending] = useState(false);
   const searchTextRef = useRef(searchText);
   searchTextRef.current = searchText;
   const selectedDateRef = useRef(selectedDate);
@@ -523,7 +525,14 @@ const CollectionScreen = ({ navigation }) => {
     if (searchDebounceRef.current) {
       clearTimeout(searchDebounceRef.current);
     }
+    setIsSearchPending(true);
     searchDebounceRef.current = setTimeout(() => {
+      if (activeTabRef.current === 'paid') {
+        setLoadingPaid(true);
+      } else {
+        setLoading(true);
+      }
+      setIsSearchPending(false);
       refreshListsForFilters(searchText, selectedDateRef.current);
     }, DEBOUNCE_MS_DEFAULT);
     return () => {
@@ -552,9 +561,14 @@ const CollectionScreen = ({ navigation }) => {
 
   const selectedDateKey = formatDateForAPI(selectedDate);
   const todayDateKey = getCurrentDateString();
-  /** Past dates: no Collection entry — pay via Edai Varavu. Today + future: allow. */
+  /** Past & future dates: no Collection entry — pay via Edai Varavu. Today only: allow. */
   const isSelectedDatePast = Boolean(selectedDateKey && todayDateKey && selectedDateKey < todayDateKey);
-  const showListOverlay = tabSwitchLoading || (activeTab === 'paid' ? loadingPaid : loading);
+  const isSelectedDateFuture = Boolean(selectedDateKey && todayDateKey && selectedDateKey > todayDateKey);
+  const isPaymentBlockedByDate = isSelectedDatePast || isSelectedDateFuture;
+  const showListOverlay =
+    tabSwitchLoading ||
+    isSearchPending ||
+    (activeTab === 'paid' ? loadingPaid : loading);
 
   const showPastDateEdaiVaravuAlert = (collection) => {
     const name =
@@ -573,7 +587,7 @@ const CollectionScreen = ({ navigation }) => {
       showInfo('', t('collection.alreadyCollectedToday'));
       return;
     }
-    if (isSelectedDatePast) {
+    if (isPaymentBlockedByDate) {
       showPastDateEdaiVaravuAlert(collection);
       return;
     }
@@ -583,7 +597,11 @@ const CollectionScreen = ({ navigation }) => {
     setRemarks('');
     setPaymentErrors({});
     setShowPaymentModal(true);
-    void checkAadharStatus(collection?.loanId);
+    // void checkAadharStatus(collection?.loanId);
+    void checkAadharStatus(collection?.loanId, {
+      type: 'collection',
+      customerId: collection?.customerId ?? collection?.customer_id,
+    });
   };
 
   const handleItemPress = (item) => {
@@ -596,7 +614,7 @@ const CollectionScreen = ({ navigation }) => {
       return;
     }
 
-    if (isSelectedDatePast) {
+    if (isPaymentBlockedByDate) {
       showPastDateEdaiVaravuAlert(collection);
       return;
     }
@@ -702,7 +720,7 @@ const CollectionScreen = ({ navigation }) => {
   const handleSubmitPayment = async () => {
     if (!guardAttendanceGatedEntry(t)) return;
 
-    if (isSelectedDatePast) {
+    if (isPaymentBlockedByDate) {
       showPastDateEdaiVaravuAlert(selectedCollection);
       return;
     }
@@ -1008,19 +1026,10 @@ const CollectionScreen = ({ navigation }) => {
             }}
             activeOpacity={0.8}
           >
-            {collection.customerPhoto ? (
-              <Image
-                source={{ uri: getImageUrl(collection.customerPhoto) }}
-                style={styles.collectionCardPhoto}
-                resizeMode="cover"
-              />
-            ) : (
-              <Image
-                source={require('../../../assets/images/favicon.png')}
-                style={styles.collectionCardPhoto}
-                resizeMode="cover"
-              />
-            )}
+            <ProfileImage
+              path={collection.customerPhoto}
+              style={styles.collectionCardPhoto}
+            />
           </TouchableOpacity>
           <View style={styles.collectionCardHeaderBody}>
             <View style={styles.collectionCardNameRow}>
@@ -1304,8 +1313,8 @@ const CollectionScreen = ({ navigation }) => {
               <Ionicons name="close-circle" size={36} color={COLORS.white} />
             </TouchableOpacity>
             {photoModalUri ? (
-              <Image
-                source={{ uri: photoModalUri }}
+              <ProfileImage
+                uri={photoModalUri}
                 style={styles.photoModalImage}
                 resizeMode="contain"
               />

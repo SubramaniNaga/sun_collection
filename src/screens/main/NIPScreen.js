@@ -9,20 +9,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
-  Image,
   Keyboard,
   Linking,
   Modal,
   Platform,
+  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
-  View,
+  useWindowDimensions,
+  View
 } from "react-native";
 
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { apiServices } from "../../api/services/apiServices";
 
@@ -32,8 +33,10 @@ import ListSkeleton from "../../components/common/ListSkeleton";
 
 import { getImageUrl } from "../../api/apiClient";
 import ListLoadError from "../../components/common/ListLoadError";
+import ProfileImage from "../../components/common/ProfileImage";
 import VoiceMicButton from "../../components/common/VoiceMicButton";
 
+import { applyCalendarTimezoneFromResponse } from "../../config/appToggles";
 import { COLORS, SIZES } from "../../constants/theme";
 import {
   DEBOUNCE_MS_DEFAULT,
@@ -53,8 +56,21 @@ import { guardAttendanceGatedEntry } from "../../utils/attendanceEntryGate";
 import { safeGoBack } from "../../utils/navigationHelpers";
 
 import { formatCurrency } from "../../utils/amountFormatters";
-import { formatDisplayDate } from "../../utils/dateFormatter";
+import {
+  formatDisplayDate,
+  getRegisterDayNameFromDate,
+} from "../../utils/dateFormatter";
 const LIMIT = 20;
+
+const REGISTER_DAY_VALUES = [
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+  "Sunday",
+];
 
 const formatAmountOrDash = (value) => {
   if (value === null || value === undefined || value === "") return "—";
@@ -87,23 +103,40 @@ function shiftNipFontSize(baseSize, language) {
 
 const NIPScreen = ({ navigation }) => {
   const { t, language } = useLanguage();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
 
   const styles = useMemo(() => createNipScreenStyles(language), [language]);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [registerDayFilter, setRegisterDayFilter] = useState(() =>
+    getRegisterDayNameFromDate(),
+  );
+  const userPickedDayRef = useRef(false);
   const debouncedSearchQuery = useDebouncedValue(
     searchQuery,
     DEBOUNCE_MS_DEFAULT,
   );
+  const [loadedQueryKey, setLoadedQueryKey] = useState(null);
 
   const [headerSearchOpen, setHeaderSearchOpen] = useState(false);
+  const [headerDayFilterOpen, setHeaderDayFilterOpen] = useState(false);
+  const [dayDropdownAnchor, setDayDropdownAnchor] = useState({
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+  });
 
   const headerSearchInputRef = useRef(null);
-  const fetchNIPLoansRef = useRef(async () => {});
+  const calendarIconRef = useRef(null);
+  const fetchNIPLoansRef = useRef(async () => { });
   /** Ignore stale responses when switching NIP 1 / NIP 2 quickly. */
   const fetchRequestIdRef = useRef(0);
 
   const [nipTypeTab, setNipTypeTab] = useState(1);
+  const [loanTypeTab, setLoanTypeTab] = useState("weekly"); // weekly (1) | daily (2)
+  const activeQueryKey = `${nipTypeTab}|${loanTypeTab}|${registerDayFilter}|${debouncedSearchQuery.trim()}`;
 
   const [nipList, setNipList] = useState([]);
 
@@ -139,11 +172,74 @@ const NIPScreen = ({ navigation }) => {
     return () => clearTimeout(timer);
   }, [headerSearchOpen]);
 
+  const openHeaderSearch = useCallback(() => {
+    setHeaderDayFilterOpen(false);
+    setHeaderSearchOpen(true);
+  }, []);
+
   const closeHeaderSearch = useCallback(() => {
     Keyboard.dismiss();
     setSearchQuery("");
     setHeaderSearchOpen(false);
   }, []);
+
+  const openHeaderDayFilter = useCallback(() => {
+    Keyboard.dismiss();
+    requestAnimationFrame(() => {
+      if (calendarIconRef.current?.measureInWindow) {
+        calendarIconRef.current.measureInWindow((x, y, width, height) => {
+          setDayDropdownAnchor({ x, y, width, height });
+          setHeaderDayFilterOpen(true);
+        });
+        return;
+      }
+      setHeaderDayFilterOpen(true);
+    });
+  }, []);
+
+  const closeHeaderDayFilter = useCallback(() => {
+    setHeaderDayFilterOpen(false);
+  }, []);
+
+  const registerDayOptions = useMemo(
+    () => [
+      { label: t("common.all"), value: "" },
+      ...REGISTER_DAY_VALUES.map((value) => ({
+        label: t(`customer.${value.toLowerCase()}`),
+        value,
+      })),
+    ],
+    [t],
+  );
+
+  const handleRegisterDayChange = useCallback(
+    (value) => {
+      if (value === registerDayFilter) return;
+      userPickedDayRef.current = true;
+      fetchRequestIdRef.current += 1;
+      setNipList([]);
+      setError(null);
+      setLoading(true);
+      setLoadingMore(false);
+      setPagination({ currentPage: 1, hasNextPage: false, totalPages: 1 });
+      setRegisterDayFilter(value);
+    },
+    [registerDayFilter],
+  );
+
+  const handleLoanTypeTabPress = useCallback(
+    (tab) => {
+      if (tab === loanTypeTab) return;
+      fetchRequestIdRef.current += 1;
+      setNipList([]);
+      setError(null);
+      setLoading(true);
+      setLoadingMore(false);
+      setPagination({ currentPage: 1, hasNextPage: false, totalPages: 1 });
+      setLoanTypeTab(tab);
+    },
+    [loanTypeTab],
+  );
 
   const handleNipTabChange = useCallback(
     (tab) => {
@@ -176,11 +272,14 @@ const NIPScreen = ({ navigation }) => {
           setLoadingMore(true);
         }
 
+        const loanTypeIdForApi = loanTypeTab === "daily" ? 2 : 1;
         const response = await apiServices.loan.getNIPList({
           search: debouncedSearchQuery.trim(),
           page,
           limit: LIMIT,
           nip_type: nipTypeForApi,
+          loantype_id: loanTypeIdForApi,
+          ...(registerDayFilter ? { register_day: registerDayFilter } : {}),
         });
         if (requestId !== fetchRequestIdRef.current) return;
 
@@ -217,13 +316,17 @@ const NIPScreen = ({ navigation }) => {
           hasNextPage: Boolean(pag.hasNextPage),
           totalPages: pag.totalPages ?? 1,
         });
-        if (page === 1) setError(null);
+        if (page === 1) {
+          setError(null);
+          setLoadedQueryKey(activeQueryKey);
+        }
       } catch (err) {
         if (requestId !== fetchRequestIdRef.current) return;
         if (page === 1) {
           const msg = getApiErrorMessage(err, t("nip.failedToLoad"));
           setNipList([]);
           setError(msg);
+          setLoadedQueryKey(activeQueryKey);
           showErrorWithRetry(
             t("common.error"),
             msg,
@@ -240,7 +343,7 @@ const NIPScreen = ({ navigation }) => {
         }
       }
     },
-    [debouncedSearchQuery, nipTypeTab, t],
+    [activeQueryKey, debouncedSearchQuery, loanTypeTab, nipTypeTab, registerDayFilter, t],
   );
   fetchNIPLoansRef.current = fetchNIPLoans;
 
@@ -254,10 +357,38 @@ const NIPScreen = ({ navigation }) => {
     }
   }, [fetchNIPLoans]);
 
-  // One call per tab or search. nip1_count and nip2_count come back on that same response.
+  // One call per tab, loan type, day filter, or search. nip1_count and nip2_count come back on that same response.
   useEffect(() => {
+    fetchRequestIdRef.current += 1;
+    setNipList([]);
+    setError(null);
+    setLoading(true);
+    setLoadingMore(false);
+    setPagination({ currentPage: 1, hasNextPage: false, totalPages: 1 });
     void fetchNIPLoansRef.current(1, false);
-  }, [nipTypeTab, debouncedSearchQuery]);
+  }, [nipTypeTab, loanTypeTab, debouncedSearchQuery, registerDayFilter]);
+
+  useFocusEffect(
+    useCallback(() => {
+      let cancelled = false;
+      (async () => {
+        try {
+          const res = await apiServices.app.getVersion({
+            skipGlobalLoader: true,
+          });
+          if (!cancelled) applyCalendarTimezoneFromResponse(res);
+        } catch {
+          // Fall back to cached server_date or device date
+        }
+        if (!cancelled && !userPickedDayRef.current) {
+          setRegisterDayFilter(getRegisterDayNameFromDate());
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }, []),
+  );
 
   // Soft refresh when returning to this screen (skip first mount — the effect above handles it).
   useFocusEffect(
@@ -394,21 +525,10 @@ const NIPScreen = ({ navigation }) => {
             }}
             activeOpacity={0.8}
           >
-            {(item?.customerPhoto ?? item?.customer_photo) ? (
-              <Image
-                source={{
-                  uri: getImageUrl(item?.customerPhoto ?? item?.customer_photo),
-                }}
-                style={styles.nipCardPhoto}
-                resizeMode="cover"
-              />
-            ) : (
-              <Image
-                source={require("../../../assets/images/favicon.png")}
-                style={styles.nipCardPhoto}
-                resizeMode="cover"
-              />
-            )}
+            <ProfileImage
+              path={item?.customerPhoto ?? item?.customer_photo}
+              style={styles.nipCardPhoto}
+            />
           </TouchableOpacity>
 
           <View style={styles.nipCardHeaderBody}>
@@ -457,6 +577,9 @@ const NIPScreen = ({ navigation }) => {
             <Text style={styles.headerMetaText} numberOfLines={1}>
               {item?.branchName ?? "—"} - {item?.loanPeriod ?? item?.loan_period ?? "—"}/
               {item?.loanTypeName ?? item?.loan_type_name ?? "—"}
+              {(item?.customerRegisteredDay ?? item?.customer_registered_day)
+                ? ` - ${item?.customerRegisteredDay ?? item?.customer_registered_day}`
+                : ""}
             </Text>
           </View>
         </View>
@@ -480,18 +603,20 @@ const NIPScreen = ({ navigation }) => {
             },
             ...(item?.balanceAmount != null && item?.balanceAmount !== ""
               ? [
-                  {
-                    label: t("loan.balance"),
-                    value: formatCurrency(item?.balanceAmount),
-                  },
-                ]
+                {
+                  label: t("loan.balance"),
+                  value: formatCurrency(item?.balanceAmount),
+                },
+              ]
               : []),
+            /* Loan due status row hidden
             {
               label: t("loan.loanDueStatus"),
               value: `${item?.completed_count ?? 0}(${item?.pending_count ?? 0})/${(item?.completed_count ?? 0) + (item?.pending_count ?? 0)}`,
             },
+            */
             {
-              label: t("nip.nipPaidTotal"),
+              label: t("nip.amountPaid"),
               value: formatAmountOrDash(item?.nipPaidTotal ?? item?.nip_paid_total),
               valueStyle: styles.nipCardValuePaidTotal,
             },
@@ -501,8 +626,8 @@ const NIPScreen = ({ navigation }) => {
               style={[
                 styles.detailCell,
                 fields.length % 2 === 1 &&
-                  index === fields.length - 1 &&
-                  styles.detailCellFull,
+                index === fields.length - 1 &&
+                styles.detailCellFull,
               ]}
             >
               <Text style={styles.nipCardLabel} numberOfLines={1}>
@@ -617,6 +742,13 @@ const NIPScreen = ({ navigation }) => {
     );
   };
 
+  const isSearchDebouncing =
+    searchQuery.trim() !== debouncedSearchQuery.trim();
+  const isLoadingData =
+    (loading && !refreshing) ||
+    isSearchDebouncing ||
+    (!refreshing && loadedQueryKey !== activeQueryKey);
+
   return (
     <SafeAreaView style={styles.container} edges={["left", "right", "bottom"]}>
       <StatusBar style="light" backgroundColor={COLORS.statusBar} />
@@ -628,62 +760,94 @@ const NIPScreen = ({ navigation }) => {
         searchExpanded={headerSearchOpen}
         searchExpandedContent={
           headerSearchOpen ? (
-            <View style={styles.headerSearchRow}>
-              <Ionicons
-                name="search"
-                size={18}
-                color={COLORS.primary}
-                style={styles.headerSearchIcon}
-              />
-              <View style={styles.headerSearchInputWrap}>
-                <TextInput
-                  ref={headerSearchInputRef}
-                  style={[
-                    styles.headerSearchInput,
-                    styles.headerSearchInputSized,
-                  ]}
-                  placeholder={t("nip.searchPlaceholder")}
-                  placeholderTextColor={COLORS.text.tertiary}
+            <View style={styles.headerExpandedWithCalendar}>
+              <View style={styles.headerSearchRow}>
+                <Ionicons
+                  name="search"
+                  size={18}
+                  color={COLORS.primary}
+                  style={styles.headerSearchIcon}
+                />
+                <View style={styles.headerSearchInputWrap}>
+                  <TextInput
+                    ref={headerSearchInputRef}
+                    style={[
+                      styles.headerSearchInput,
+                      styles.headerSearchInputSized,
+                    ]}
+                    placeholder={t("nip.searchPlaceholder")}
+                    placeholderTextColor={COLORS.text.tertiary}
+                    value={searchQuery}
+                    onChangeText={setSearchQuery}
+                    returnKeyType="search"
+                    onSubmitEditing={Keyboard.dismiss}
+                    multiline={false}
+                    numberOfLines={1}
+                    scrollEnabled
+                    underlineColorAndroid="transparent"
+                  />
+                </View>
+                <VoiceMicButton
                   value={searchQuery}
                   onChangeText={setSearchQuery}
-                  returnKeyType="search"
-                  onSubmitEditing={Keyboard.dismiss}
-                  multiline={false}
-                  numberOfLines={1}
-                  scrollEnabled
-                  underlineColorAndroid="transparent"
                 />
+                <TouchableOpacity
+                  style={styles.headerSearchCloseBtn}
+                  onPress={closeHeaderSearch}
+                  hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={t("common.close")}
+                >
+                  <Ionicons
+                    name="close"
+                    size={22}
+                    color={COLORS.text.secondary}
+                  />
+                </TouchableOpacity>
               </View>
-              <VoiceMicButton
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-              />
-              <TouchableOpacity
-                style={styles.headerSearchCloseBtn}
-                onPress={closeHeaderSearch}
-                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                accessibilityRole="button"
-                accessibilityLabel={t("common.close")}
-              >
-                <Ionicons
-                  name="close"
-                  size={22}
-                  color={COLORS.text.secondary}
-                />
-              </TouchableOpacity>
+              <View ref={calendarIconRef} collapsable={false}>
+                <TouchableOpacity
+                  style={styles.headerSearchIconButton}
+                  onPress={openHeaderDayFilter}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel={t("customer.registerDay")}
+                >
+                  <Ionicons name="calendar-outline" size={22} color={COLORS.white} />
+                  {Boolean(registerDayFilter) && (
+                    <View style={styles.headerFilterActiveDot} />
+                  )}
+                </TouchableOpacity>
+              </View>
             </View>
           ) : null
         }
         rightComponent={
-          <TouchableOpacity
-            style={styles.headerSearchIconButton}
-            onPress={() => setHeaderSearchOpen(true)}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            accessibilityLabel={t("common.search")}
-          >
-            <Ionicons name="search-outline" size={24} color={COLORS.white} />
-          </TouchableOpacity>
+          <View style={styles.headerActionsRow}>
+            <TouchableOpacity
+              style={styles.headerSearchIconButton}
+              onPress={openHeaderSearch}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel={t("common.search")}
+            >
+              <Ionicons name="search-outline" size={24} color={COLORS.white} />
+            </TouchableOpacity>
+            <View ref={calendarIconRef} collapsable={false}>
+              <TouchableOpacity
+                style={styles.headerSearchIconButton}
+                onPress={openHeaderDayFilter}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={t("customer.registerDay")}
+              >
+                <Ionicons name="calendar-outline" size={22} color={COLORS.white} />
+                {Boolean(registerDayFilter) && (
+                  <View style={styles.headerFilterActiveDot} />
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
         }
       />
 
@@ -729,32 +893,167 @@ const NIPScreen = ({ navigation }) => {
         </View>
       </View>
 
-      <FlatList
-        style={styles.nipList}
-        data={nipList}
-        keyExtractor={(item, index) =>
-          `nip-${item?.id != null ? item.id : 'x'}-${index}`
-        }
-        renderItem={renderNIPItem}
-        contentContainerStyle={
-          nipList.length === 0
-            ? styles.nipListContainerEmpty
-            : styles.nipListContainer
-        }
-        showsVerticalScrollIndicator={false}
-        onEndReached={loadMore}
-        onEndReachedThreshold={0.3}
-        ListEmptyComponent={renderEmpty}
-        ListFooterComponent={nipList.length > 0 ? renderFooter : null}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            colors={[COLORS.primary]}
-            tintColor={COLORS.primary}
+      <View style={styles.listWrap}>
+        {isLoadingData ? (
+          <View style={styles.loadingState}>
+            <ActivityIndicator size="large" color={COLORS.primary} />
+            <Text style={styles.loadingText}>{t("nip.loadingNIP")}</Text>
+          </View>
+        ) : (
+          <FlatList
+            style={styles.nipList}
+            data={nipList}
+            keyExtractor={(item, index) =>
+              `nip-${item?.id != null ? item.id : 'x'}-${index}`
+            }
+            renderItem={renderNIPItem}
+            contentContainerStyle={
+              nipList.length === 0
+                ? styles.nipListContainerEmpty
+                : styles.nipListContainer
+            }
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            onEndReached={loadMore}
+            onEndReachedThreshold={0.3}
+            ListEmptyComponent={renderEmpty}
+            ListFooterComponent={nipList.length > 0 ? renderFooter : null}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                colors={[COLORS.primary]}
+                tintColor={COLORS.primary}
+              />
+            }
           />
-        }
-      />
+        )}
+      </View>
+
+      <View style={styles.loanTypeFooter}>
+        <Pressable
+          style={[
+            styles.loanTypeTab,
+            loanTypeTab === "weekly" && styles.loanTypeTabActive,
+          ]}
+          onPress={() => handleLoanTypeTabPress("weekly")}
+          android_ripple={{
+            color:
+              loanTypeTab === "weekly"
+                ? "rgba(255,255,255,0.2)"
+                : "rgba(0,0,0,0.06)",
+          }}
+        >
+          <View style={styles.loanTypeTabInner}>
+            <Text
+              style={[
+                styles.loanTypeTabText,
+                loanTypeTab === "weekly" && styles.loanTypeTabTextActive,
+              ]}
+            >
+              {t("collection.weeklyTab")}
+            </Text>
+          </View>
+        </Pressable>
+        <Pressable
+          style={[
+            styles.loanTypeTab,
+            loanTypeTab === "daily" && styles.loanTypeTabActive,
+          ]}
+          onPress={() => handleLoanTypeTabPress("daily")}
+          android_ripple={{
+            color:
+              loanTypeTab === "daily"
+                ? "rgba(255,255,255,0.2)"
+                : "rgba(0,0,0,0.06)",
+          }}
+        >
+          <View style={styles.loanTypeTabInner}>
+            <Text
+              style={[
+                styles.loanTypeTabText,
+                loanTypeTab === "daily" && styles.loanTypeTabTextActive,
+              ]}
+            >
+              {t("collection.dailyTab")}
+            </Text>
+          </View>
+        </Pressable>
+      </View>
+
+      <Modal
+        transparent
+        animationType="fade"
+        visible={headerDayFilterOpen}
+        onRequestClose={closeHeaderDayFilter}
+        statusBarTranslucent
+      >
+        <View style={styles.dayDropdownRoot} pointerEvents="box-none">
+          <Pressable
+            style={styles.dayDropdownDismiss}
+            onPress={closeHeaderDayFilter}
+          />
+          <View
+            pointerEvents="auto"
+            style={[
+              styles.dayDropdownMenu,
+              {
+                top: Math.max(
+                  insets.top + 60,
+                  Math.min(
+                    dayDropdownAnchor.y +
+                    (Platform.OS === "android" ? insets.top : 0) +
+                    dayDropdownAnchor.height +
+                    6,
+                    Math.max(insets.top + 60, windowHeight - 340),
+                  ),
+                ),
+                left: Math.max(
+                  8,
+                  Math.min(
+                    dayDropdownAnchor.x + dayDropdownAnchor.width - 176,
+                    windowWidth - 184,
+                  ),
+                ),
+              },
+            ]}
+          >
+            {registerDayOptions.map((option) => {
+              const isSelected = registerDayFilter === option.value;
+              return (
+                <Pressable
+                  key={option.value || "all"}
+                  onPress={() => {
+                    handleRegisterDayChange(option.value);
+                    closeHeaderDayFilter();
+                  }}
+                  style={[
+                    styles.dayDropdownOption,
+                    isSelected && styles.dayDropdownOptionSelected,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.dayDropdownOptionText,
+                      isSelected && styles.dayDropdownOptionTextSelected,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {option.label}
+                  </Text>
+                  {isSelected ? (
+                    <Ionicons
+                      name="checkmark"
+                      size={16}
+                      color={COLORS.primary}
+                    />
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      </Modal>
 
       <Modal
         visible={photoModalVisible}
@@ -777,8 +1076,8 @@ const NIPScreen = ({ navigation }) => {
             </TouchableOpacity>
 
             {photoModalUri ? (
-              <Image
-                source={{ uri: photoModalUri }}
+              <ProfileImage
+                uri={photoModalUri}
                 style={styles.photoModalImage}
                 resizeMode="contain"
               />
@@ -808,7 +1107,17 @@ function createNipScreenStyles(language) {
       borderBottomColor: COLORS.border,
     },
 
+    headerExpandedWithCalendar: {
+      flexDirection: "row",
+
+      alignItems: "center",
+    },
+
     headerSearchRow: {
+      flex: 1,
+
+      minWidth: 0,
+
       flexDirection: "row",
 
       flexWrap: "nowrap",
@@ -875,6 +1184,102 @@ function createNipScreenStyles(language) {
           : Math.max(32, Math.round(font(SIZES.body3) * 2.75)),
     },
 
+    headerActionsRow: {
+      flexDirection: "row",
+
+      alignItems: "center",
+    },
+
+    headerFilterActiveDot: {
+      position: "absolute",
+
+      top: 7,
+
+      right: 6,
+
+      width: 8,
+
+      height: 8,
+
+      borderRadius: 4,
+
+      backgroundColor: "#FACC15",
+
+      borderWidth: 1,
+
+      borderColor: COLORS.statusBar,
+    },
+
+    dayDropdownRoot: {
+      flex: 1,
+    },
+
+    dayDropdownDismiss: {
+      ...StyleSheet.absoluteFillObject,
+    },
+
+    dayDropdownMenu: {
+      position: "absolute",
+
+      width: 176,
+
+      backgroundColor: COLORS.white,
+
+      borderRadius: SIZES.radius,
+
+      borderWidth: 1,
+
+      borderColor: COLORS.border,
+
+      overflow: "hidden",
+
+      elevation: 8,
+
+      shadowColor: "#000",
+
+      shadowOffset: { width: 0, height: 2 },
+
+      shadowOpacity: 0.18,
+
+      shadowRadius: 6,
+
+      zIndex: 20,
+    },
+
+    dayDropdownOption: {
+      flexDirection: "row",
+
+      alignItems: "center",
+
+      justifyContent: "space-between",
+
+      paddingHorizontal: 12,
+
+      paddingVertical: 10,
+
+      minHeight: 40,
+    },
+
+    dayDropdownOptionSelected: {
+      backgroundColor: "rgba(29, 126, 226, 0.06)",
+    },
+
+    dayDropdownOptionText: {
+      flex: 1,
+
+      fontSize: SIZES.body3,
+
+      color: COLORS.black,
+
+      marginRight: 8,
+    },
+
+    dayDropdownOptionTextSelected: {
+      fontWeight: "600",
+
+      color: COLORS.primary,
+    },
+
     headerSearchIconButton: {
       width: 40,
 
@@ -900,23 +1305,25 @@ function createNipScreenStyles(language) {
     nipTabsRow: {
       flexDirection: "row",
 
+      alignItems: "center",
+
       paddingHorizontal: SIZES.padding,
 
       paddingTop: SIZES.base,
 
       paddingBottom: SIZES.base,
 
-      gap: SIZES.base / 2,
+      gap: SIZES.base * 0.75,
     },
 
     nipTab: {
       flex: 1,
 
+      height: 45,
+
       alignItems: "center",
 
       justifyContent: "center",
-
-      paddingVertical: SIZES.base,
 
       paddingHorizontal: SIZES.base,
 
@@ -957,9 +1364,58 @@ function createNipScreenStyles(language) {
       flex: 1,
     },
 
+    listWrap: {
+      flex: 1,
+      backgroundColor: "#F4F6F9",
+    },
+
+    loadingState: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "flex-start",
+      paddingTop: 72,
+      paddingHorizontal: SIZES.padding * 2,
+    },
+
     nipList: {
       flex: 1,
       backgroundColor: "#F4F6F9",
+    },
+
+    loanTypeFooter: {
+      flexDirection: "row",
+      alignItems: "stretch",
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: COLORS.border,
+      backgroundColor: COLORS.white,
+    },
+
+    loanTypeTab: {
+      flex: 1,
+      backgroundColor: COLORS.white,
+    },
+
+    loanTypeTabActive: {
+      backgroundColor: COLORS.primary,
+      marginTop: -StyleSheet.hairlineWidth,
+    },
+
+    loanTypeTabInner: {
+      minHeight: 56,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: SIZES.base,
+    },
+
+    loanTypeTabText: {
+      fontSize: font(SIZES.body2),
+      fontWeight: "600",
+      color: COLORS.text.secondary,
+    },
+
+    loanTypeTabTextActive: {
+      color: COLORS.white,
     },
 
     nipListContainer: {

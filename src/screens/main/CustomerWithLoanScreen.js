@@ -9,6 +9,7 @@ import { ActivityIndicator, AppState, Image, Keyboard, KeyboardAvoidingView, Mod
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import apiServices from '../../api/services/apiServices';
+import AadharImageField from '../../components/common/AadharImageField';
 import Button from '../../components/common/Button';
 import FormPicker from '../../components/common/FormPicker';
 import Header from '../../components/common/Header';
@@ -20,6 +21,7 @@ import { applyCalendarTimezoneFromResponse } from '../../config/appToggles';
 import { COLORS, SIZES } from '../../constants/theme';
 import { DEBOUNCE_MS_DEFAULT } from '../../hooks/useDebouncedValue';
 import { useLanguage } from '../../store/LanguageContext';
+import { useAadharCheck } from '../../utils/aadharCollectionHelper';
 import { getApiErrorMessage, showError, showErrorWithRetry, showSuccess } from '../../utils/alertService';
 import { clampAmountAgainstLimit, exceedsAmountLimit, formatCurrency } from '../../utils/amountFormatters';
 import { guardAttendanceGatedEntry } from '../../utils/attendanceEntryGate';
@@ -41,6 +43,13 @@ const sanitizePhoneDigits = (raw) => {
 const CustomerWithLoanScreen = ({ navigation }) => {
   const { t, language } = useLanguage();
   const insets = useSafeAreaInsets();
+  const {
+    aadharPresent,
+    aadharCheckLoading,
+    aadharCheckError,
+    checkAadharStatus,
+    resetAadharState,
+  } = useAadharCheck();
 
   // New vs Existing
   const [customerType, setCustomerType] = useState('New');
@@ -49,6 +58,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
   const [searchResult, setSearchResult] = useState(null);
   const [searchError, setSearchError] = useState(null);
   const searchDebounceRef = useRef(null);
+  const searchRequestIdRef = useRef(0);
   const pickingImageRef = useRef(false);
   const [pickingImageType, setPickingImageType] = useState(null);
   const [showExistingLoanForm, setShowExistingLoanForm] = useState(false);
@@ -65,12 +75,13 @@ const CustomerWithLoanScreen = ({ navigation }) => {
     setAadharImage(null);
     setCustomerPhoto(null);
     setAddressProof(null);
+    resetAadharState();
     setCustomerPhone(sanitizePhoneDigits(customer?.customer_phone));
     setAdditionalNumber(
       sanitizePhoneDigits(customer?.additional_customer_phone ?? customer?.additional_number),
     );
     setErrors({});
-  }, []);
+  }, [resetAadharState]);
 
   /** Show check-in popup on field interaction; returns true when allowed. */
   const ensureCheckedInForInteraction = useCallback(() => {
@@ -430,11 +441,14 @@ const CustomerWithLoanScreen = ({ navigation }) => {
   const runCustomerSearch = useCallback(async (query) => {
     const q = (query || existingSearch || '').trim();
     if (!q) {
+      searchRequestIdRef.current += 1;
+      setSearchLoading(false);
       setSearchResult(null);
       setSearchError(null);
       setShowExistingLoanForm(false);
       return;
     }
+    const requestId = ++searchRequestIdRef.current;
     setSearchLoading(true);
     setSearchError(null);
     setShowExistingLoanForm(false);
@@ -462,6 +476,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
         filters.register_day = registerDay;
       }
       const response = await apiServices.customer.searchCustomer(q, lineId, filters);
+      if (requestId !== searchRequestIdRef.current) return;
       const data = response?.data ?? response;
       const normalizedResults = Array.isArray(data) ? data : data ? [data] : [];
       console.log('👤 CustomerWithLoan search count:', normalizedResults.length);
@@ -479,6 +494,12 @@ const CustomerWithLoanScreen = ({ navigation }) => {
         resetExistingLoanEntryFields(singleCustomer);
         setShowExistingLoanForm(!singleCustomerHasOpenLoans);
         setExistingListExpanded(false);
+        if (!singleCustomerHasOpenLoans) {
+          void checkAadharStatus(
+            singleCustomer?.loan_id ?? singleCustomer?.last_loan_id ?? null,
+            { type: 'renewal', customerId: singleCustomer?.id },
+          );
+        }
       } else {
         setSearchedCustomerId(null);
         setShowExistingLoanForm(false);
@@ -486,12 +507,15 @@ const CustomerWithLoanScreen = ({ navigation }) => {
       }
       if (!normalizedResults.length) setSearchError(t('customer.noCustomerFound'));
     } catch (err) {
+      if (requestId !== searchRequestIdRef.current) return;
       setSearchResult(null);
       setSearchError(getApiErrorMessage(err, t('customer.searchFailed')));
     } finally {
-      setSearchLoading(false);
+      if (requestId === searchRequestIdRef.current) {
+        setSearchLoading(false);
+      }
     }
-  }, [existingSearch, loanTypeId, registerDay, resetExistingLoanEntryFields, t]);
+  }, [existingSearch, loanTypeId, registerDay, resetExistingLoanEntryFields, checkAadharStatus, t]);
 
   useEffect(() => {
     if (customerType !== 'Existing') return;
@@ -502,10 +526,13 @@ const CustomerWithLoanScreen = ({ navigation }) => {
     if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
     const q = existingSearch.trim();
     if (!q) {
+      searchRequestIdRef.current += 1;
+      setSearchLoading(false);
       setSearchResult(null);
       setSearchError(null);
       return;
     }
+    setSearchLoading(true);
     searchDebounceRef.current = setTimeout(() => runCustomerSearch(q), DEBOUNCE_MS_DEFAULT);
     return () => { if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current); };
   }, [customerType, existingSearch, loanTypeId, registerDay, runCustomerSearch]);
@@ -923,7 +950,11 @@ const CustomerWithLoanScreen = ({ navigation }) => {
               newErrors.registerDay = t('customer.registerDayRequired');
             }
             if (!loanPeriod.trim() || parseInt(loanPeriod, 10) <= 0) newErrors.loanPeriod = t('customer.loanPeriodRequired');
-            if (!aadharImage) newErrors.aadharImage = t('customer.imageRequired');
+            // if (!aadharImage) newErrors.aadharImage = t('customer.imageRequired');
+            // Optional on Existing Customer Loan screen: do not block submit when Aadhar is missing or check fails.
+            if (aadharCheckLoading) {
+              newErrors.aadharImage = t('common.loading');
+            }
             if (!customerPhoto) newErrors.customerPhoto = t('customer.imageRequired');
             if (!addressProof) newErrors.addressProof = t('customer.imageRequired');
             setErrors((prev) => ({ ...prev, ...newErrors }));
@@ -1100,8 +1131,13 @@ const CustomerWithLoanScreen = ({ navigation }) => {
 
                 }
 
-                const aadharPart = buildImageFilePart(aadharImage, 'aadhar_image.jpg');
-                if (aadharPart) formData.append('aadhar_image', aadharPart);
+                // const aadharPart = buildImageFilePart(aadharImage, 'aadhar_image.jpg');
+                // if (aadharPart) formData.append('aadhar_image', aadharPart);
+                let aadharPart = null;
+                if (aadharPresent === false && aadharImage) {
+                  aadharPart = buildImageFilePart(aadharImage, 'aadhar_image.jpg');
+                  if (aadharPart) formData.append('aadhar_image', aadharPart);
+                }
                 const photoPart = buildImageFilePart(customerPhoto, 'customer_photo.jpg');
                 if (photoPart) formData.append('customer_photo', photoPart);
                 const addressPart = buildImageFilePart(addressProof, 'address_proof.jpg');
@@ -1719,6 +1755,10 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                                 showError(t('common.error'), t('customer.customerHasOpenLoans'));
                               } else {
                                 setExistingListExpanded(false);
+                                void checkAadharStatus(
+                                  item.loan_id ?? item.last_loan_id ?? null,
+                                  { type: 'renewal', customerId: item.id },
+                                );
                               }
                             }}
                           >
@@ -1841,7 +1881,22 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                         </View>
 
                         <View onLayout={recordStepY('aadhar')}>
-                          {renderImageSection(t('customer.aadharImage'), aadharImage, 'aadhar', 'aadharImage', true)}
+                          {/* {renderImageSection(t('customer.aadharImage'), aadharImage, 'aadhar', 'aadharImage', true)} */}
+                          <AadharImageField
+                            aadharPresent={aadharPresent}
+                            checking={aadharCheckLoading}
+                            checkError={aadharCheckError}
+                            value={aadharImage}
+                            onChange={(img) => {
+                              setAadharImage(img);
+                              if (errors.aadharImage) {
+                                setErrors((prev) => ({ ...prev, aadharImage: '' }));
+                              }
+                            }}
+                            error={errors.aadharImage}
+                            disabled={loading}
+                            required={false}
+                          />
                         </View>
                         <View onLayout={recordStepY('customerPhoto')}>
                           {renderImageSection(t('customer.customerPhoto'), customerPhoto, 'customer', 'customerPhoto', true)}

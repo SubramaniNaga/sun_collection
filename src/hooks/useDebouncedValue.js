@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 /** Default delay (ms) for search / filter debouncing across the app */
-export const DEBOUNCE_MS_DEFAULT = 400;
+export const DEBOUNCE_MS_DEFAULT = 600;
 
 /**
  * Returns a value that updates only after `delayMs` has passed without `value` changing.

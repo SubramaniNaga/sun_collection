@@ -44,6 +44,7 @@ const DelayCollectionScreen = ({ navigation, route }) => {
   const [searchText, setSearchText] = useState('');
   const [list, setList] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [isSearchPending, setIsSearchPending] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -61,11 +62,13 @@ const DelayCollectionScreen = ({ navigation, route }) => {
   delayUnitRef.current = delayUnit;
   const loadMoreLockRef = useRef(false);
   const searchDebounceRef = useRef(null);
+  const fetchRequestIdRef = useRef(0);
   const fetchListRef = useRef(async () => {});
 
   const delayUnitLabel = delayUnit === 'days' ? t('collection.dailyTab') : t('collection.weeklyTab');
 
   const fetchList = useCallback(async (page = 1, append = false, searchQuery = '', skipLoader = false) => {
+    const requestId = page === 1 && !append ? ++fetchRequestIdRef.current : fetchRequestIdRef.current;
     try {
       if (page === 1 && !append && !skipLoader) {
         setLoading(true);
@@ -79,6 +82,7 @@ const DelayCollectionScreen = ({ navigation, route }) => {
         delay_unit: delayUnitRef.current,
         ...(searchTrimmed ? { search: searchTrimmed } : {}),
       });
+      if (requestId !== fetchRequestIdRef.current) return;
       throwIfApiFailed(response, t('collection.failedToLoad'));
 
       const rows = parseDelayList(response);
@@ -93,6 +97,7 @@ const DelayCollectionScreen = ({ navigation, route }) => {
         setLoadErrorMessage('');
       }
     } catch (err) {
+      if (requestId !== fetchRequestIdRef.current) return;
       if (page === 1 && !append) {
         const msg = getApiErrorMessage(err, t('collection.failedToLoad'));
         setList([]);
@@ -103,6 +108,7 @@ const DelayCollectionScreen = ({ navigation, route }) => {
         }, { ok: t('common.ok'), retry: t('common.retry') });
       }
     } finally {
+      if (requestId !== fetchRequestIdRef.current) return;
       if (page === 1 && !append) {
         setLoading(false);
         setRefreshing(false);
@@ -129,7 +135,10 @@ const DelayCollectionScreen = ({ navigation, route }) => {
     if (searchDebounceRef.current) {
       clearTimeout(searchDebounceRef.current);
     }
+    setIsSearchPending(true);
     searchDebounceRef.current = setTimeout(() => {
+      setLoading(true);
+      setIsSearchPending(false);
       fetchList(1, false, searchText);
     }, DEBOUNCE_MS_DEFAULT);
     return () => {
@@ -314,7 +323,7 @@ const DelayCollectionScreen = ({ navigation, route }) => {
           </View>
         </View>
 
-        {loading ? (
+        {loading || isSearchPending ? (
           <View style={styles.center}>
             <ActivityIndicator size="large" color={COLORS.primary} />
             <Text style={styles.loadingText}>{t('collection.loadingCollections')}</Text>

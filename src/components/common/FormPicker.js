@@ -193,11 +193,14 @@ const FormPicker = ({
 
     const rowHeight = 40;
     const menuHeight = Math.min(items.length * rowHeight + 8, windowHeight * 0.45);
-    const spaceBelow = windowHeight - (anchor.y + anchor.height) - Math.max(insets.bottom, 8);
-    const openUp = spaceBelow < menuHeight && anchor.y > menuHeight + 8;
+    const statusBarOffset = Platform.OS === 'android' ? insets.top : 0;
+    const anchorTop = anchor.y + statusBarOffset;
+    const anchorBottom = anchorTop + anchor.height;
+    const spaceBelow = windowHeight - anchorBottom - Math.max(insets.bottom, 8);
+    const openUp = spaceBelow < menuHeight && anchorTop > menuHeight + 8;
     const top = openUp
-      ? Math.max(insets.top + 8, anchor.y - menuHeight - 4)
-      : anchor.y + anchor.height + 4;
+      ? Math.max(insets.top + 8, anchorTop - menuHeight - 4)
+      : anchorBottom + 6;
 
     return (
       <Modal

@@ -20,7 +20,7 @@ class NIPLoan {
     this.intrestAmount = data.intrest_amount || null;
     this.processingFees = data.processing_fees || null;
     this.paymentType = data.payment_type || null;
-    this.loantypeId = data.loantype_id || null;
+    this.loantypeId = data.loantype_id || null
     this.loanTypeName = data.loan_type_name || null;
     this.loanPeriod = data.loan_period || null;
     this.approvalStatus = data.approval_status || null;
@@ -40,6 +40,7 @@ class NIPLoan {
     this.customerNo = data.customer_no || null;
     this.customerAddress = data.customer_address || null;
     this.customerPhoto = data.customer_photo || null;
+    this.customerRegisteredDay = data.customer_registered_day || null;
     this.addressProof = data.address_proof || null;
     this.addressLatitude = data.address_latitude || null;
     this.addressLongitude = data.address_longitude || null;

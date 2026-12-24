@@ -27,6 +27,7 @@ import Header from '../../components/common/Header';
 import Input from '../../components/common/Input';
 import ListLoadError from '../../components/common/ListLoadError';
 import PaginationListFooter from '../../components/common/PaginationListFooter';
+import ProfileImage from '../../components/common/ProfileImage';
 import VoiceMicButton from '../../components/common/VoiceMicButton';
 import { COLORS, SIZES } from '../../constants/theme';
 import { DEBOUNCE_MS_DEFAULT, useDebouncedValue } from '../../hooks/useDebouncedValue';
@@ -240,10 +241,14 @@ const IntermediateIncomeScreen = ({ navigation }) => {
     return t('loan.months') || 'months';
   })();
   const isWeeklyLoanType = String(selectedLoanTypeLabel).toLowerCase() === 'weekly';
+  const [loadedQueryKey, setLoadedQueryKey] = useState(null);
+  const activeQueryKey = `${registerDayFilter}|${String(debouncedSearchQuery || '').trim()}`;
   const isSearchPending =
     String(searchQuery).trim() !== String(debouncedSearchQuery || '').trim();
-  const showSearchLoader = searchQuery.length > 0 && (isSearchPending || loading);
-  const showListLoader = loading || showSearchLoader;
+  const showListLoader =
+    (loading && !refreshing) ||
+    isSearchPending ||
+    (!refreshing && loadedQueryKey !== activeQueryKey);
 
   const buildSearchParams = useCallback((query) => {
     const trimmed = (query || '').trim();
@@ -299,6 +304,7 @@ const IntermediateIncomeScreen = ({ navigation }) => {
       if (isPageOne) {
         setLoadFailed(false);
         setLoadErrorMessage('');
+        setLoadedQueryKey(activeQueryKey);
       }
     } catch (err) {
       if (requestId !== fetchRequestIdRef.current) return;
@@ -307,6 +313,7 @@ const IntermediateIncomeScreen = ({ navigation }) => {
         setList([]);
         setLoadFailed(true);
         setLoadErrorMessage(msg);
+        setLoadedQueryKey(activeQueryKey);
         showErrorWithRetry(t('common.error'), msg, () => {
           void fetchListRef.current?.(1, false);
         }, { ok: t('common.ok'), retry: t('common.retry') });
@@ -318,7 +325,7 @@ const IntermediateIncomeScreen = ({ navigation }) => {
       setRefreshing(false);
       loadMoreLockRef.current = false;
     }
-  }, [registerDayFilter, debouncedSearchQuery, buildSearchParams, t]);
+  }, [activeQueryKey, registerDayFilter, debouncedSearchQuery, buildSearchParams, t]);
   fetchListRef.current = fetchList;
 
   useEffect(() => {
@@ -446,7 +453,11 @@ const IntermediateIncomeScreen = ({ navigation }) => {
     setRemarks('');
     setPaymentErrors({});
     setShowPaymentModal(true);
-    void checkAadharStatus(collection?.loanId);
+    // void checkAadharStatus(collection?.loanId);
+    void checkAadharStatus(collection?.loanId, {
+      type: 'renewal',
+      customerId: collection?.customerId ?? collection?.customer_id,
+    });
   };
 
   const handleItemPress = (item) => {
@@ -540,11 +551,8 @@ const IntermediateIncomeScreen = ({ navigation }) => {
     }
     if (aadharCheckLoading) {
       errors.aadharImage = t('common.loading');
-    } else if (aadharCheckError) {
-      errors.aadharImage = aadharCheckError;
-    } else if (aadharPresent === false && !aadharImage) {
-      errors.aadharImage = t('customer.imageRequired');
     }
+    // Optional on Intermediate Income / Renewal screen: do not block submit when Aadhar is missing or check fails.
 
     setPaymentErrors(errors);
     return Object.keys(errors).length === 0;
@@ -645,7 +653,7 @@ const IntermediateIncomeScreen = ({ navigation }) => {
       }
 
       const requestBody =
-        aadharPresent === false
+        aadharPresent === false && aadharImage
           ? buildPaymentFormDataWithAadhar(payload, aadharImage)
           : payload;
 
@@ -814,13 +822,10 @@ const IntermediateIncomeScreen = ({ navigation }) => {
             }}
             activeOpacity={0.8}
           >
-            {collection.customerPhoto ? (
-              <Image source={{ uri: getImageUrl(collection.customerPhoto) }} style={styles.collectionCardPhoto} />
-            ) : (
-              <View style={[styles.collectionCardPhoto, styles.photoPlaceholder]}>
-                <Ionicons name="person" size={18} color={COLORS.text.tertiary} />
-              </View>
-            )}
+            <ProfileImage
+              path={collection.customerPhoto}
+              style={styles.collectionCardPhoto}
+            />
           </TouchableOpacity>
           <View style={styles.collectionCardHeaderBody}>
             <View style={styles.collectionCardNameRow}>
@@ -1103,9 +1108,7 @@ const IntermediateIncomeScreen = ({ navigation }) => {
               onSubmitEditing={() => Keyboard.dismiss()}
             />
             <VoiceMicButton value={searchQuery} onChangeText={setSearchQuery} />
-            {showSearchLoader ? (
-              <ActivityIndicator size="small" color={COLORS.primary} style={styles.searchLoader} />
-            ) : searchQuery.length > 0 ? (
+            {searchQuery.length > 0 ? (
               <TouchableOpacity style={styles.clearButton} onPress={() => setSearchQuery('')}>
                 <Ionicons name="close-circle" size={16} color={COLORS.text.secondary} />
               </TouchableOpacity>
@@ -1191,7 +1194,11 @@ const IntermediateIncomeScreen = ({ navigation }) => {
               <Ionicons name="close-circle" size={36} color={COLORS.white} />
             </TouchableOpacity>
             {photoModalUri ? (
-              <Image source={{ uri: photoModalUri }} style={styles.photoModalImage} resizeMode="contain" />
+              <ProfileImage
+                uri={photoModalUri}
+                style={styles.photoModalImage}
+                resizeMode="contain"
+              />
             ) : null}
           </View>
         </TouchableOpacity>
@@ -1371,6 +1378,7 @@ const IntermediateIncomeScreen = ({ navigation }) => {
                     }}
                     error={paymentErrors.aadharImage}
                     disabled={isSubmitting}
+                    required={false}
                   />
                   <View style={styles.submitButtonInScroll}>
                     <TouchableOpacity

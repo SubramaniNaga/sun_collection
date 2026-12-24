@@ -24,6 +24,7 @@ import Header from "../../components/common/Header";
 import ListLoadError from "../../components/common/ListLoadError";
 import LoanCollectionsModal from "../../components/common/LoanCollectionsModal";
 import PaginationListFooter from "../../components/common/PaginationListFooter";
+import ProfileImage from "../../components/common/ProfileImage";
 import VoiceMicButton from "../../components/common/VoiceMicButton";
 import { applyCalendarTimezoneFromResponse } from "../../config/appToggles";
 import { COLORS, SIZES } from "../../constants/theme";
@@ -84,6 +85,8 @@ const LoanCustomerListScreen = ({ navigation }) => {
     searchQuery,
     DEBOUNCE_MS_DEFAULT,
   );
+  const [loadedQueryKey, setLoadedQueryKey] = useState(null);
+  const activeQueryKey = `${registerDayFilter}|${debouncedSearchQuery.trim()}`;
   const [loanList, setLoanList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -180,13 +183,17 @@ const LoanCustomerListScreen = ({ navigation }) => {
           hasNextPage: Boolean(pag.hasNextPage),
           totalPages: pag.totalPages ?? 1,
         });
-        if (isPageOne) setError(null);
+        if (isPageOne) {
+          setError(null);
+          setLoadedQueryKey(activeQueryKey);
+        }
       } catch (err) {
         if (requestId !== fetchRequestIdRef.current) return;
         if (isPageOne) {
           const msg = getApiErrorMessage(err, t("loan.failedToLoad"));
           setError(msg);
           setLoanList([]);
+          setLoadedQueryKey(activeQueryKey);
           showErrorWithRetry(
             t("common.error"),
             msg,
@@ -206,7 +213,7 @@ const LoanCustomerListScreen = ({ navigation }) => {
         }
       }
     },
-    [registerDayFilter, debouncedSearchQuery, t],
+    [activeQueryKey, registerDayFilter, debouncedSearchQuery, t],
   );
   fetchLoansRef.current = fetchLoans;
 
@@ -528,19 +535,10 @@ const LoanCustomerListScreen = ({ navigation }) => {
             }}
             activeOpacity={0.8}
           >
-            {item?.customer_photo ? (
-              <Image
-                source={{ uri: getImageUrl(item.customer_photo) }}
-                style={styles.loanCardPhoto}
-                resizeMode="cover"
-              />
-            ) : (
-              <Image
-                source={require("../../../assets/images/favicon.png")}
-                style={styles.loanCardPhoto}
-                resizeMode="cover"
-              />
-            )}
+            <ProfileImage
+              path={item?.customer_photo}
+              style={styles.loanCardPhoto}
+            />
           </TouchableOpacity>
           <View style={styles.loanCardHeaderBody}>
             <View style={styles.loanCardNameRow}>
@@ -681,6 +679,13 @@ const LoanCustomerListScreen = ({ navigation }) => {
     );
   };
 
+  const isSearchDebouncing =
+    searchQuery.trim() !== debouncedSearchQuery.trim();
+  const isLoadingData =
+    (loading && !refreshing) ||
+    isSearchDebouncing ||
+    (!refreshing && loadedQueryKey !== activeQueryKey);
+
   return (
     <SafeAreaView style={styles.container} edges={["left", "right", "bottom"]}>
       <StatusBar style="light" backgroundColor={COLORS.statusBar} />
@@ -759,38 +764,48 @@ const LoanCustomerListScreen = ({ navigation }) => {
         </View>
       </View>
 
-      <FlatList
-        style={styles.loanList}
-        data={loanList}
-        keyExtractor={(item) => String(item?.id ?? Math.random())}
-        renderItem={renderLoanItem}
-        contentContainerStyle={
-          loanList.length === 0
-            ? styles.customerListContainerEmpty
-            : styles.customerListContainer
-        }
-        showsVerticalScrollIndicator={false}
-        onLayout={(e) => {
-          listContainerHeightRef.current = e.nativeEvent.layout.height;
-          maybeLoadMoreIfShort();
-        }}
-        onContentSizeChange={(_, h) => {
-          listContentHeightRef.current = h;
-          maybeLoadMoreIfShort();
-        }}
-        onEndReached={loadMore}
-        onEndReachedThreshold={0.15}
-        ListEmptyComponent={renderEmpty}
-        ListFooterComponent={renderFooter}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            colors={[COLORS.primary]}
-            tintColor={COLORS.primary}
+      <View style={styles.loanListWrap}>
+        {isLoadingData ? (
+          <View style={styles.loadingOverlayWrap}>
+            <ActivityIndicator size="large" color={COLORS.primary} />
+            <Text style={styles.loadingText}>{t("loan.loadingLoans")}</Text>
+          </View>
+        ) : (
+          <FlatList
+            style={styles.loanList}
+            data={loanList}
+            keyExtractor={(item) => String(item?.id ?? Math.random())}
+            renderItem={renderLoanItem}
+            contentContainerStyle={
+              loanList.length === 0
+                ? styles.customerListContainerEmpty
+                : styles.customerListContainer
+            }
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            onLayout={(e) => {
+              listContainerHeightRef.current = e.nativeEvent.layout.height;
+              maybeLoadMoreIfShort();
+            }}
+            onContentSizeChange={(_, h) => {
+              listContentHeightRef.current = h;
+              maybeLoadMoreIfShort();
+            }}
+            onEndReached={loadMore}
+            onEndReachedThreshold={0.15}
+            ListEmptyComponent={renderEmpty}
+            ListFooterComponent={renderFooter}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                colors={[COLORS.primary]}
+                tintColor={COLORS.primary}
+              />
+            }
           />
-        }
-      />
+        )}
+      </View>
 
       <Modal
         visible={photoModalVisible}
@@ -812,8 +827,8 @@ const LoanCustomerListScreen = ({ navigation }) => {
               <Ionicons name="close-circle" size={36} color={COLORS.white} />
             </TouchableOpacity>
             {photoModalUri ? (
-              <Image
-                source={{ uri: photoModalUri }}
+              <ProfileImage
+                uri={photoModalUri}
                 style={styles.photoModalImage}
                 resizeMode="contain"
               />
@@ -886,6 +901,17 @@ const styles = StyleSheet.create({
     paddingVertical: SIZES.base / 2,
     justifyContent: "center",
     alignItems: "center",
+  },
+  loanListWrap: {
+    flex: 1,
+    backgroundColor: "#F4F6F9",
+  },
+  loadingOverlayWrap: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "flex-start",
+    paddingTop: 72,
+    paddingHorizontal: SIZES.padding * 2,
   },
   loanList: {
     flex: 1,

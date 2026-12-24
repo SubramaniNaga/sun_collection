@@ -25,6 +25,7 @@ import { getImageUrl } from "../../api/apiClient";
 import { apiServices } from "../../api/services/apiServices";
 import AadharImageField from "../../components/common/AadharImageField";
 import Header from "../../components/common/Header";
+import ProfileImage from "../../components/common/ProfileImage";
 import VoiceMicButton from "../../components/common/VoiceMicButton";
 import { COLORS, SIZES } from "../../constants/theme";
 import { useLanguage } from "../../store/LanguageContext";
@@ -129,8 +130,12 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
   useEffect(() => {
     const loanId = loan?.id ?? loan?.loanId;
     setAadharError("");
-    void checkAadharStatus(loanId);
-  }, [loan?.id, loan?.loanId, checkAadharStatus]);
+    // void checkAadharStatus(loanId);
+    void checkAadharStatus(loanId, {
+      type: "collection",
+      customerId: loan?.customerId ?? loan?.customer_id,
+    });
+  }, [loan?.id, loan?.loanId, loan?.customerId, loan?.customer_id, checkAadharStatus]);
 
   const getCurrentLocation = async () => {
     try {
@@ -214,7 +219,6 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
       amount > 0 &&
       amount <= balanceAmount &&
       Boolean(formData.payment_type) &&
-      formData.notes.trim().length > 0 &&
       aadharSatisfied
     );
   }, [formData, aadharCheckLoading, aadharCheckError, aadharPresent, aadharImage]);
@@ -238,11 +242,6 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
       const msg = `${t("collection.collectedAmountExceed")} (${formatCurrency(balanceAmount)})`;
       setAmountError(msg);
       showError("Validation Error", msg);
-      return false;
-    }
-
-    if (!formData.notes.trim()) {
-      showError("Validation Error", "Please enter notes for this collection");
       return false;
     }
 
@@ -347,28 +346,26 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
           }
           activeOpacity={0.8}
         >
-          {(loan?.customerPhoto ?? loan?.customer_photo) ? (
-            <Image
-              source={{
-                uri: getImageUrl(loan?.customerPhoto ?? loan?.customer_photo),
-              }}
-              style={styles.customerPhoto}
-              resizeMode="cover"
-            />
-          ) : (
-            <View style={styles.customerPhotoPlaceholder}>
-              <Ionicons
-                name="person-outline"
-                size={24}
-                color={COLORS.text.tertiary}
-              />
-            </View>
-          )}
+          <ProfileImage
+            path={loan?.customerPhoto ?? loan?.customer_photo}
+            style={styles.customerPhoto}
+          />
         </TouchableOpacity>
         <View style={styles.customerDetails}>
-          <Text style={styles.customerName}>
-            {loan?.customerName ?? loan?.customer_name ?? "Unknown Customer"}
-          </Text>
+          <View style={styles.customerNameRow}>
+            <Text style={styles.customerName} numberOfLines={1}>
+              {loan?.customerName ?? loan?.customer_name ?? "Unknown Customer"}
+            </Text>
+            {Boolean(
+              loan?.customerRegisteredDay ?? loan?.customer_registered_day,
+            ) && (
+              <View style={styles.registeredDayBadge}>
+                <Text style={styles.registeredDayText} numberOfLines={1}>
+                  {loan?.customerRegisteredDay ?? loan?.customer_registered_day}
+                </Text>
+              </View>
+            )}
+          </View>
           <Text style={styles.customerId}>
             ID:{" "}
             {loan?.customerId ?? loan?.customer_no ?? loan?.customer_id ?? "—"}
@@ -441,54 +438,32 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
     <View style={styles.formCard}>
       <Text style={styles.cardTitle}>{t("nip.collectionDetails")}</Text>
 
-      {/* NIP Date */}
-      <View style={styles.formRow}>
-        {renderRequiredLabel(t("nip.nipDate"))}
-        <View style={styles.dateInput}>
-          <Ionicons
-            name="calendar-outline"
-            size={16}
-            color={COLORS.text.tertiary}
-          />
-          <Text style={styles.dateText}>{formatDate(formData.nip_date)}</Text>
+      {/* NIP Date & Balance Amount (single row) */}
+      <View style={styles.formDoubleRow}>
+        <View style={styles.formDoubleCol}>
+          {renderRequiredLabel(t("nip.nipDate"))}
+          <View style={styles.dateInput}>
+            <Ionicons
+              name="calendar-outline"
+              size={16}
+              color={COLORS.text.tertiary}
+            />
+            <Text style={styles.dateText} numberOfLines={1}>
+              {formatDate(formData.nip_date)}
+            </Text>
+          </View>
         </View>
-      </View>
 
-      {/* Amount Paid */}
-      <View style={styles.formRow}>
-        {renderRequiredLabel(t("nip.amountPaid"))}
-        <View style={styles.voiceFieldRow}>
-          <TextInput
-            ref={amountPaidRef}
-            style={[styles.textInput, styles.voiceFieldInput]}
-            placeholder={t("nip.enterAmountPaid")}
-            placeholderTextColor={COLORS.text.tertiary}
-            value={formData.amount_paid}
-            onChangeText={handleAmountPaidChange}
-            keyboardType="numeric"
-            returnKeyType="next"
-            blurOnSubmit={false}
-            submitBehavior="submit"
-            onSubmitEditing={() => notesRef.current?.focus()}
-          />
-          <VoiceMicButton
-            value={formData.amount_paid}
-            onChangeText={handleAmountPaidChange}
-          />
-        </View>
-        {amountError ? (
-          <Text style={styles.errorTextSmall}>{amountError}</Text>
-        ) : null}
-      </View>
-
-      {/* Balance Amount */}
-      <View style={styles.formRow}>
-        <Text style={styles.formLabel}>{t("nip.balanceAmount")}</Text>
-        <View style={styles.balanceInput}>
-          <Ionicons name="wallet-outline" size={16} color={COLORS.error} />
-          <Text style={styles.balanceText}>
-            {formatCurrency(formData.balance_amount)}
+        <View style={styles.formDoubleCol}>
+          <Text style={styles.formLabel} numberOfLines={1}>
+            {t("nip.balanceAmount")}
           </Text>
+          <View style={styles.balanceInput}>
+            <Ionicons name="wallet-outline" size={16} color={COLORS.error} />
+            <Text style={styles.balanceText} numberOfLines={1}>
+              {formatCurrency(formData.balance_amount)}
+            </Text>
+          </View>
         </View>
       </View>
 
@@ -529,9 +504,9 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
         </View>
       </View>
 
-      {/* Notes */}
+      {/* Notes (Optional) */}
       <View style={styles.formRow}>
-        {renderRequiredLabel(t("nip.notes"))}
+        <Text style={styles.formLabel}>{t("nip.notes")}</Text>
         <View style={styles.voiceFieldRow}>
           <TextInput
             ref={notesRef}
@@ -556,6 +531,32 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
             onChangeText={(value) => handleInputChange("notes", value)}
           />
         </View>
+      </View>
+
+      {/* Amount Paid */}
+      <View style={styles.formRow}>
+        {renderRequiredLabel(t("nip.amountPaid"))}
+        <View style={styles.voiceFieldRow}>
+          <TextInput
+            ref={amountPaidRef}
+            style={[styles.textInput, styles.voiceFieldInput]}
+            placeholder={t("nip.enterAmountPaid")}
+            placeholderTextColor={COLORS.text.tertiary}
+            value={formData.amount_paid}
+            onChangeText={handleAmountPaidChange}
+            keyboardType="numeric"
+            returnKeyType="done"
+            blurOnSubmit
+            onSubmitEditing={Keyboard.dismiss}
+          />
+          <VoiceMicButton
+            value={formData.amount_paid}
+            onChangeText={handleAmountPaidChange}
+          />
+        </View>
+        {amountError ? (
+          <Text style={styles.errorTextSmall}>{amountError}</Text>
+        ) : null}
       </View>
 
       <AadharImageField
@@ -771,11 +772,31 @@ const styles = StyleSheet.create({
   customerDetails: {
     flex: 1,
   },
+  customerNameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    marginBottom: 2,
+  },
   customerName: {
+    flex: 1,
+    minWidth: 0,
     fontSize: SIZES.body1,
     fontWeight: "600",
     color: COLORS.text.primary,
-    marginBottom: 2,
+  },
+  registeredDayBadge: {
+    flexShrink: 0,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: "#E8F3FC",
+  },
+  registeredDayText: {
+    fontSize: SIZES.body5,
+    fontWeight: "600",
+    color: COLORS.primary,
   },
   customerId: {
     fontSize: SIZES.body4,
@@ -848,6 +869,15 @@ const styles = StyleSheet.create({
   },
   formRow: {
     marginBottom: SIZES.base * 1.25,
+  },
+  formDoubleRow: {
+    flexDirection: "row",
+    gap: SIZES.base,
+    marginBottom: SIZES.base * 1.25,
+  },
+  formDoubleCol: {
+    flex: 1,
+    minWidth: 0,
   },
   formLabel: {
     fontSize: SIZES.body3,

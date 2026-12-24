@@ -30,6 +30,7 @@ const AadharImageField = ({
   onChange,
   error = '',
   disabled = false,
+  required = true,
 }) => {
   const { t } = useLanguage();
   const [picking, setPicking] = useState(false);
@@ -83,7 +84,7 @@ const AadharImageField = ({
   return (
     <View style={styles.container}>
       <Text style={styles.label}>
-        {t('customer.aadharImage')} <Text style={styles.required}>*</Text>
+        {t('customer.aadharImage')}{required ? <Text style={styles.required}> *</Text> : null}
       </Text>
 
       {value ? (
