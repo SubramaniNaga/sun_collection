@@ -56,7 +56,8 @@ const SplashScreen = ({ navigation }) => {
         showWarning(
           t('auth.maintenanceMode'),
           result.message || t('auth.maintenanceInProgress'),
-          [{ text: t('common.retry'), onPress: () => performAppChecks() }]
+          [{ text: t('common.retry'), onPress: () => performAppChecks() }],
+          { dismissible: false }
         );
         return;
       }

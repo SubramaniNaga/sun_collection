@@ -782,7 +782,6 @@ export const apiServices = {
           );
         }
         const {
-          customer_id = "",
           search = "",
           approval_status = "",
           loan_status = "",
@@ -796,7 +795,6 @@ export const apiServices = {
         const requestParams = {
           branch_id: branchId || 1,
           line_id: lineIdsString,
-          customer_id: customer_id || "",
           approval_status: approval_status || "",
           loan_status: loan_status || "",
           page,
@@ -1412,12 +1410,12 @@ export const apiServices = {
 
     getRegisteredDayCollections: async (params = {}) => {
       try {
-        const { registered_day = "", customer_name = "", page, limit } = params;
-        const nameTrimmed =
-          typeof customer_name === "string" ? customer_name.trim() : "";
+        const { registered_day = "", search = "", page, limit } = params;
+        const searchTrimmed =
+          typeof search === "string" ? search.trim() : "";
         const requestParams = {
           ...(registered_day && { registered_day }),
-          ...(nameTrimmed && { customer_name: nameTrimmed }),
+          ...(searchTrimmed && { search: searchTrimmed }),
           ...(page != null && { page }),
           ...(limit != null && { limit }),
         };
@@ -1556,6 +1554,10 @@ export const apiServices = {
         const response = await apiClient.get(ENDPOINTS.COLLECTION.PAID_LIST, {
           params: requestParams,
         });
+        console.log(
+          "📋 API: getPaidCollections - response:",
+          JSON.stringify(response.data, null, 2),
+        );
         const collections = response.data?.data?.collections ?? [];
         const list = Array.isArray(collections) ? collections : [];
         console.log(

@@ -30,7 +30,15 @@ const TYPE_CONFIG = {
   },
 };
 
-const AppAlert = ({ visible, type = ALERT_TYPES.INFO, title, message, buttons = [], onClose }) => {
+const AppAlert = ({
+  visible,
+  type = ALERT_TYPES.INFO,
+  title,
+  message,
+  buttons = [],
+  onClose,
+  dismissible = true,
+}) => {
   const config = TYPE_CONFIG[type] || TYPE_CONFIG[ALERT_TYPES.INFO];
   const actionButtons = buttons.length > 0 ? buttons : [{ text: 'OK' }];
   const hasMultipleButtons = actionButtons.length > 1;
@@ -45,10 +53,14 @@ const AppAlert = ({ visible, type = ALERT_TYPES.INFO, title, message, buttons = 
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={onClose}
+      onRequestClose={dismissible ? onClose : () => {}}
       statusBarTranslucent
     >
-      <Pressable style={styles.overlay} onPress={onClose} accessibilityLabel="Close alert">
+      <Pressable
+        style={styles.overlay}
+        onPress={dismissible ? onClose : undefined}
+        accessibilityLabel="Close alert"
+      >
         <Pressable style={styles.container} onPress={(event) => event.stopPropagation()}>
           <View style={[styles.header, { backgroundColor: config.headerBg }]}>
             <View style={[styles.iconWrap, { backgroundColor: config.color + '20' }]}>
@@ -57,14 +69,16 @@ const AppAlert = ({ visible, type = ALERT_TYPES.INFO, title, message, buttons = 
             <Text style={styles.title} numberOfLines={2}>
               {title || 'Notice'}
             </Text>
-            <TouchableOpacity
-              style={styles.closeButton}
-              onPress={onClose}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              accessibilityLabel="Close"
-            >
-              <Ionicons name="close" size={22} color={COLORS.text.secondary} />
-            </TouchableOpacity>
+            {dismissible ? (
+              <TouchableOpacity
+                style={styles.closeButton}
+                onPress={onClose}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityLabel="Close"
+              >
+                <Ionicons name="close" size={22} color={COLORS.text.secondary} />
+              </TouchableOpacity>
+            ) : null}
           </View>
 
           {message ? (

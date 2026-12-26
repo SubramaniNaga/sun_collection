@@ -3,7 +3,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { useFocusEffect } from '@react-navigation/native';
 import { StatusBar } from 'expo-status-bar';
 import { memo, useCallback, useDeferredValue, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, InteractionManager, Keyboard, Linking, Modal, NativeModules, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, FlatList, InteractionManager, Keyboard, Linking, Modal, NativeModules, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getImageUrl } from '../../api/apiClient';
 import { apiServices } from '../../api/services/apiServices';
@@ -187,8 +187,8 @@ const CollectionScreen = ({ navigation }) => {
   const paidContainerHeightRef = useRef(0);
   const unpaidLoadMoreLockRef = useRef(false);
   const paidLoadMoreLockRef = useRef(false);
-  const fetchUnpaidRef = useRef(async () => {});
-  const fetchPaidRef = useRef(async () => {});
+  const fetchUnpaidRef = useRef(async () => { });
+  const fetchPaidRef = useRef(async () => { });
 
   // Payment collection modal state
   const [showPaymentModal, setShowPaymentModal] = useState(false);
@@ -236,30 +236,10 @@ const CollectionScreen = ({ navigation }) => {
     return balanceAmount === 0 && completedCount === 0;
   };
 
-  const isAlreadyCollectedForSelectedDate = (collection) => {
-    if (!collection.isPaid()) return false;
-    const selected = formatDateForAPI(selectedDate);
-    const collectionDate = formatDateForAPI(collection.collectionDate);
-    return Boolean(selected && collectionDate && selected === collectionDate);
-  };
-
-  /** Optional search filters: name → search, customer id → customer_id, phone → customer_phone */
+  /** Always pass query via `search` so backend matches name, phone (partial or full), customer no, or ID. */
   const buildSearchParams = useCallback((searchQuery) => {
     const trimmed = (searchQuery || '').trim();
     if (!trimmed) return {};
-
-    const digitsOnly = trimmed.replace(/\s/g, '');
-    const isNumeric = /^\d+$/.test(digitsOnly);
-
-    if (isNumeric) {
-      // 10+ digits treated as phone number; shorter numeric as customer id
-      if (digitsOnly.length >= 10) {
-        return { customer_phone: digitsOnly };
-      }
-      return { customer_id: digitsOnly };
-    }
-
-    // Name or customer number (e.g. BA126)
     return { search: trimmed };
   }, []);
 
@@ -583,7 +563,7 @@ const CollectionScreen = ({ navigation }) => {
 
   const openPaymentModal = (collection) => {
     if (!guardAttendanceGatedEntry(t)) return;
-    if (activeTabRef.current === 'paid' || isAlreadyCollectedForSelectedDate(collection)) {
+    if (activeTabRef.current === 'paid') {
       showInfo('', t('collection.alreadyCollectedToday'));
       return;
     }
@@ -609,7 +589,7 @@ const CollectionScreen = ({ navigation }) => {
 
     const collection = item instanceof Collection ? item : new Collection(item);
 
-    if (activeTabRef.current === 'paid' || isAlreadyCollectedForSelectedDate(collection)) {
+    if (activeTabRef.current === 'paid') {
       showInfo('', t('collection.alreadyCollectedToday'));
       return;
     }
@@ -734,7 +714,7 @@ const CollectionScreen = ({ navigation }) => {
       return;
     }
 
-    if (activeTabRef.current === 'paid' || isAlreadyCollectedForSelectedDate(selectedCollection)) {
+    if (activeTabRef.current === 'paid') {
       showInfo('', t('collection.alreadyCollectedToday'));
       return;
     }
@@ -794,8 +774,8 @@ const CollectionScreen = ({ navigation }) => {
         showErrorWithRetry(
           t('common.error'),
           message ||
-            response?.error ||
-            t('errors.somethingWentWrong'),
+          response?.error ||
+          t('errors.somethingWentWrong'),
           handleSubmitPayment,
         );
         return;
@@ -1006,10 +986,12 @@ const CollectionScreen = ({ navigation }) => {
     </View>
   );
 
-  const renderCollectionItem = ({ item }) => {
+  const renderCollectionItem = ({ item, isPaidTab = false }) => {
     const collection = item instanceof Collection ? item : new Collection(item);
     const customerName = String(collection.customerName ?? '').trim();
     const displayId = collection.customerNo ?? collection.customerId ?? '—';
+    const badgeColor = isPaidTab ? '#4CAF50' : '#FF9800';
+    const badgeText = isPaidTab ? 'Paid' : 'Pending';
 
     return (
       <TouchableOpacity
@@ -1036,8 +1018,8 @@ const CollectionScreen = ({ navigation }) => {
               <Text style={styles.collectionCardNameLine} numberOfLines={2}>
                 {displayId} - {customerName || '—'}
               </Text>
-              <View style={[styles.statusBadge, { backgroundColor: collection.getStatusColor() }]}>
-                <Text style={styles.statusText}>{collection.getStatusText()}</Text>
+              <View style={[styles.statusBadge, { backgroundColor: badgeColor }]}>
+                <Text style={styles.statusText}>{badgeText}</Text>
               </View>
             </View>
             <View style={styles.collectionCardActionsRow}>
@@ -1208,7 +1190,7 @@ const CollectionScreen = ({ navigation }) => {
             loading={loading}
             loadingMore={loadingMoreUnpaid}
             hasNextPage={unpaidPagination.hasNextPage}
-            renderItem={renderCollectionItem}
+            renderItem={(args) => renderCollectionItem({ ...args, isPaidTab: false })}
             keyExtractor={(item, index) =>
               `p-${item?.id != null ? item.id : 'x'}-${index}`
             }
@@ -1237,7 +1219,7 @@ const CollectionScreen = ({ navigation }) => {
             loading={loadingPaid}
             loadingMore={loadingMorePaid}
             hasNextPage={paidPagination.hasNextPage}
-            renderItem={renderCollectionItem}
+            renderItem={(args) => renderCollectionItem({ ...args, isPaidTab: true })}
             keyExtractor={(item, index) =>
               `d-${item?.id != null ? item.id : 'x'}-${index}`
             }
@@ -1400,67 +1382,67 @@ const CollectionScreen = ({ navigation }) => {
                   >
                     <Text style={styles.fieldLabel}>{t('collection.collectedAmount')} *</Text>
                     <View style={styles.voiceFieldRow}>
-                    <TextInput
-                      ref={collectedAmountRef}
-                      style={[
-                        styles.inputField,
-                        styles.voiceFieldInput,
-                        paymentErrors.collectedAmount && styles.inputFieldError,
-                      ]}
-                      placeholder={t('collection.enterAmount')}
-                      placeholderTextColor={COLORS.text.tertiary}
-                      value={collectedAmount}
-                      keyboardType="numeric"
-                      returnKeyType="next"
-                      blurOnSubmit={false}
-                      submitBehavior="submit"
-                      onFocus={() => {
-                        ensurePaymentScrollRoom();
-                        scrollPaymentToField(amountFieldYRef.current);
-                      }}
-                      onSubmitEditing={() => remarksRef.current?.focus()}
-                      onChangeText={(text) => {
-                        const digitsOnly = text.replace(/[^0-9]/g, '');
-                        if (selectedCollection && digitsOnly) {
-                          const balanceAmount = parseFloat(selectedCollection.balanceAmount) || 0;
-                          const enteredAmount = parseFloat(digitsOnly);
-                          if (!isInitialZeroBalancePayment(selectedCollection) && !isNaN(enteredAmount) && enteredAmount > balanceAmount) {
-                            setCollectedAmount(formatAmountPlain(balanceAmount));
-                            setPaymentErrors({
-                              ...paymentErrors,
-                              collectedAmount: `${t('collection.amountCannotExceed')} (${selectedCollection.getFormattedBalanceAmount()})`,
-                            });
-                            return;
+                      <TextInput
+                        ref={collectedAmountRef}
+                        style={[
+                          styles.inputField,
+                          styles.voiceFieldInput,
+                          paymentErrors.collectedAmount && styles.inputFieldError,
+                        ]}
+                        placeholder={t('collection.enterAmount')}
+                        placeholderTextColor={COLORS.text.tertiary}
+                        value={collectedAmount}
+                        keyboardType="numeric"
+                        returnKeyType="next"
+                        blurOnSubmit={false}
+                        submitBehavior="submit"
+                        onFocus={() => {
+                          ensurePaymentScrollRoom();
+                          scrollPaymentToField(amountFieldYRef.current);
+                        }}
+                        onSubmitEditing={() => remarksRef.current?.focus()}
+                        onChangeText={(text) => {
+                          const digitsOnly = text.replace(/[^0-9]/g, '');
+                          if (selectedCollection && digitsOnly) {
+                            const balanceAmount = parseFloat(selectedCollection.balanceAmount) || 0;
+                            const enteredAmount = parseFloat(digitsOnly);
+                            if (!isInitialZeroBalancePayment(selectedCollection) && !isNaN(enteredAmount) && enteredAmount > balanceAmount) {
+                              setCollectedAmount(formatAmountPlain(balanceAmount));
+                              setPaymentErrors({
+                                ...paymentErrors,
+                                collectedAmount: `${t('collection.amountCannotExceed')} (${selectedCollection.getFormattedBalanceAmount()})`,
+                              });
+                              return;
+                            }
                           }
-                        }
-                        setCollectedAmount(digitsOnly);
-                        if (paymentErrors.collectedAmount) {
-                          setPaymentErrors({ ...paymentErrors, collectedAmount: '' });
-                        }
-                      }}
-                    />
-                    <VoiceMicButton
-                      value={collectedAmount}
-                      onChangeText={(text) => {
-                        const digitsOnly = String(text).replace(/[^0-9]/g, '');
-                        if (selectedCollection && digitsOnly) {
-                          const balanceAmount = parseFloat(selectedCollection.balanceAmount) || 0;
-                          const enteredAmount = parseFloat(digitsOnly);
-                          if (!isInitialZeroBalancePayment(selectedCollection) && !isNaN(enteredAmount) && enteredAmount > balanceAmount) {
-                            setCollectedAmount(formatAmountPlain(balanceAmount));
-                            setPaymentErrors({
-                              ...paymentErrors,
-                              collectedAmount: `${t('collection.amountCannotExceed')} (${selectedCollection.getFormattedBalanceAmount()})`,
-                            });
-                            return;
+                          setCollectedAmount(digitsOnly);
+                          if (paymentErrors.collectedAmount) {
+                            setPaymentErrors({ ...paymentErrors, collectedAmount: '' });
                           }
-                        }
-                        setCollectedAmount(digitsOnly);
-                        if (paymentErrors.collectedAmount) {
-                          setPaymentErrors({ ...paymentErrors, collectedAmount: '' });
-                        }
-                      }}
-                    />
+                        }}
+                      />
+                      <VoiceMicButton
+                        value={collectedAmount}
+                        onChangeText={(text) => {
+                          const digitsOnly = String(text).replace(/[^0-9]/g, '');
+                          if (selectedCollection && digitsOnly) {
+                            const balanceAmount = parseFloat(selectedCollection.balanceAmount) || 0;
+                            const enteredAmount = parseFloat(digitsOnly);
+                            if (!isInitialZeroBalancePayment(selectedCollection) && !isNaN(enteredAmount) && enteredAmount > balanceAmount) {
+                              setCollectedAmount(formatAmountPlain(balanceAmount));
+                              setPaymentErrors({
+                                ...paymentErrors,
+                                collectedAmount: `${t('collection.amountCannotExceed')} (${selectedCollection.getFormattedBalanceAmount()})`,
+                              });
+                              return;
+                            }
+                          }
+                          setCollectedAmount(digitsOnly);
+                          if (paymentErrors.collectedAmount) {
+                            setPaymentErrors({ ...paymentErrors, collectedAmount: '' });
+                          }
+                        }}
+                      />
                     </View>
                     {paymentErrors.collectedAmount && (
                       <Text style={styles.errorTextSmall}>{paymentErrors.collectedAmount}</Text>
@@ -1475,28 +1457,28 @@ const CollectionScreen = ({ navigation }) => {
                   >
                     <Text style={styles.fieldLabel}>{t('common.remarks')}</Text>
                     <View style={styles.voiceFieldRow}>
-                    <TextInput
-                      ref={remarksRef}
-                      style={[styles.inputField, styles.textArea, styles.voiceFieldInput]}
-                      placeholder={t('collection.enterRemarks')}
-                      placeholderTextColor={COLORS.text.tertiary}
-                      value={remarks}
-                      onChangeText={setRemarks}
-                      multiline
-                      numberOfLines={3}
-                      textAlignVertical="top"
-                      returnKeyType="next"
-                      blurOnSubmit
-                      onFocus={() => {
-                        ensurePaymentScrollRoom();
-                        scrollPaymentToField(remarksFieldYRef.current);
-                      }}
-                      onSubmitEditing={() => {
-                        remarksRef.current?.blur();
-                        paymentScrollRef.current?.scrollToEnd?.({ animated: true });
-                      }}
-                    />
-                    <VoiceMicButton value={remarks} onChangeText={setRemarks} />
+                      <TextInput
+                        ref={remarksRef}
+                        style={[styles.inputField, styles.textArea, styles.voiceFieldInput]}
+                        placeholder={t('collection.enterRemarks')}
+                        placeholderTextColor={COLORS.text.tertiary}
+                        value={remarks}
+                        onChangeText={setRemarks}
+                        multiline
+                        numberOfLines={3}
+                        textAlignVertical="top"
+                        returnKeyType="next"
+                        blurOnSubmit
+                        onFocus={() => {
+                          ensurePaymentScrollRoom();
+                          scrollPaymentToField(remarksFieldYRef.current);
+                        }}
+                        onSubmitEditing={() => {
+                          remarksRef.current?.blur();
+                          paymentScrollRef.current?.scrollToEnd?.({ animated: true });
+                        }}
+                      />
+                      <VoiceMicButton value={remarks} onChangeText={setRemarks} />
                     </View>
                   </View>
                   <AadharImageField

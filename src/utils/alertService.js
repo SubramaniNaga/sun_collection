@@ -216,7 +216,13 @@ export function showAlert(config) {
   } else if (!config || typeof config !== "object") {
     return;
   }
-  const { type = ALERT_TYPES.INFO, title = "", message = "", buttons } = config;
+  const {
+    type = ALERT_TYPES.INFO,
+    title = "",
+    message = "",
+    buttons,
+    dismissible = true,
+  } = config;
   if (_show) {
     _show({
       type:
@@ -230,6 +236,7 @@ export function showAlert(config) {
       title: String(title),
       message: message != null ? String(message) : "",
       buttons: Array.isArray(buttons) ? buttons : [{ text: "OK" }],
+      dismissible,
     });
   } else {
     // Fallback to React Native Alert if provider not mounted (e.g. in tests)
@@ -319,8 +326,14 @@ export function throwIfApiFailed(response, fallbackMessage = "Request failed") {
 /**
  * Show warning alert (orange).
  */
-export function showWarning(title, message, buttons) {
-  showAlert({ type: ALERT_TYPES.WARNING, title, message, buttons });
+export function showWarning(title, message, buttons, options = {}) {
+  showAlert({
+    type: ALERT_TYPES.WARNING,
+    title,
+    message,
+    buttons,
+    ...(options && typeof options === "object" ? options : {}),
+  });
 }
 
 /**

@@ -1,15 +1,22 @@
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
 
+// Firebase / Play Services artifacts may ship Kotlin metadata newer than the version pinned in
+// react-native's libs.versions.toml (e.g. metadata 2.4.0 vs Kotlin 2.1.x). Align the compiler and
+// stdlib to a version that can consume those libraries (Kotlin 2.3+ reads metadata 2.4.0).
+// Version is in gradle.properties because the buildscript { } block cannot see outer script vars.
+
 buildscript {
   repositories {
     google()
     mavenCentral()
   }
   dependencies {
+    def kotlinCompilerVersion = project.findProperty("kotlinVersion") ?: "2.3.21"
     classpath('com.android.tools.build:gradle')
     classpath('com.facebook.react:react-native-gradle-plugin')
-    classpath('org.jetbrains.kotlin:kotlin-gradle-plugin')
+    classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinCompilerVersion")
     classpath('com.google.gms:google-services:4.4.2')
+    classpath('com.google.firebase:firebase-crashlytics-gradle:3.0.6')
   }
 }
 
@@ -19,6 +26,28 @@ allprojects {
     mavenCentral()
     maven { url 'https://www.jitpack.io' }
   }
+}
+
+def kotlinRuntimeVersion = project.findProperty("kotlinVersion") ?: "2.3.21"
+
+subprojects { subproject ->
+  subproject.configurations.configureEach {
+    resolutionStrategy {
+      // Keep kotlin-stdlib / kotlin-reflect on the same version as the Kotlin Gradle plugin so
+      // transitive Google/Firebase deps cannot pull newer stdlib binaries than the compiler expects.
+      force("org.jetbrains.kotlin:kotlin-stdlib:$kotlinRuntimeVersion")
+      force("org.jetbrains.kotlin:kotlin-stdlib-jdk7:$kotlinRuntimeVersion")
+      force("org.jetbrains.kotlin:kotlin-stdlib-jdk8:$kotlinRuntimeVersion")
+      force("org.jetbrains.kotlin:kotlin-reflect:$kotlinRuntimeVersion")
+    }
+  }
+}
+
+// Expo's `expo-root-project` only maps a fixed set of Kotlin versions to KSP (see KSPLookup.kt).
+// Setting these before the plugin runs skips the lookup while keeping KSP aligned with Kotlin 2.3.x.
+ext {
+  kotlinVersion = project.findProperty("kotlinVersion") ?: "2.3.21"
+  kspVersion = project.findProperty("kspVersion") ?: "2.3.13"
 }
 
 apply plugin: "expo-root-project"

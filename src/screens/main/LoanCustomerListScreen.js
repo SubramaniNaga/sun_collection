@@ -158,16 +158,13 @@ const LoanCustomerListScreen = ({ navigation }) => {
         }
 
         const trimmedSearch = debouncedSearchQuery.trim();
-        const isNumericSearch =
-          trimmedSearch !== "" && /^\d+$/.test(trimmedSearch);
 
         const response = await apiServices.loan.getLoanList({
           page,
           limit: LIMIT,
           approval_status: "",
           loan_status: "",
-          customer_id: isNumericSearch ? trimmedSearch : "",
-          search: !isNumericSearch ? trimmedSearch : "",
+          ...(trimmedSearch ? { search: trimmedSearch } : {}),
           ...(registerDayFilter ? { register_day: registerDayFilter } : {}),
         });
         throwIfApiFailed(response, t("loan.failedToLoad"));
@@ -492,16 +489,12 @@ const LoanCustomerListScreen = ({ navigation }) => {
             },
           ]
         : []),
-      ...(item?.completed_collection_count != null ||
-      item?.completed_weeks != null ||
-      item?.total_period != null
-        ? [
-            {
-              label: t("loan.loanDueStatus"),
-              value: `${item?.completed_collection_count ?? 0}(${item?.pending_collection_count ?? 0})/${item?.current_collection_due_count ?? 0}`,
-            },
-          ]
-        : []),
+      {
+        label: t("nip.amountPaid"),
+        value: formatAmountOrDash(
+          item?.total_paid_amount ?? item?.total_amount_paid,
+        ),
+      },
     ];
     const statusBadge = (
       <View

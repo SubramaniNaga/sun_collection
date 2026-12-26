@@ -253,7 +253,7 @@ const IntermediateIncomeScreen = ({ navigation }) => {
   const buildSearchParams = useCallback((query) => {
     const trimmed = (query || '').trim();
     if (!trimmed) return {};
-    return { customer_name: trimmed };
+    return { search: trimmed };
   }, []);
 
   const fetchList = useCallback(async (page = 1, append = false, skipPageLoader = false) => {

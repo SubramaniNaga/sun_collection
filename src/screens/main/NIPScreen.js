@@ -29,10 +29,9 @@ import { apiServices } from "../../api/services/apiServices";
 
 import Header from "../../components/common/Header";
 
-import ListSkeleton from "../../components/common/ListSkeleton";
-
 import { getImageUrl } from "../../api/apiClient";
 import ListLoadError from "../../components/common/ListLoadError";
+import PaginationListFooter from "../../components/common/PaginationListFooter";
 import ProfileImage from "../../components/common/ProfileImage";
 import VoiceMicButton from "../../components/common/VoiceMicButton";
 
@@ -133,6 +132,9 @@ const NIPScreen = ({ navigation }) => {
   const fetchNIPLoansRef = useRef(async () => { });
   /** Ignore stale responses when switching NIP 1 / NIP 2 quickly. */
   const fetchRequestIdRef = useRef(0);
+  const loadMoreLockRef = useRef(false);
+  const listContentHeightRef = useRef(0);
+  const listContainerHeightRef = useRef(0);
 
   const [nipTypeTab, setNipTypeTab] = useState(1);
   const [loanTypeTab, setLoanTypeTab] = useState("weekly"); // weekly (1) | daily (2)
@@ -340,6 +342,7 @@ const NIPScreen = ({ navigation }) => {
         if (requestId === fetchRequestIdRef.current) {
           setLoading(false);
           setLoadingMore(false);
+          loadMoreLockRef.current = false;
         }
       }
     },
@@ -364,6 +367,7 @@ const NIPScreen = ({ navigation }) => {
     setError(null);
     setLoading(true);
     setLoadingMore(false);
+    loadMoreLockRef.current = false;
     setPagination({ currentPage: 1, hasNextPage: false, totalPages: 1 });
     void fetchNIPLoansRef.current(1, false);
   }, [nipTypeTab, loanTypeTab, debouncedSearchQuery, registerDayFilter]);
@@ -402,17 +406,48 @@ const NIPScreen = ({ navigation }) => {
   );
 
   const loadMore = useCallback(() => {
-    if (loadingMore || !pagination.hasNextPage) return;
+    if (
+      loading ||
+      loadingMore ||
+      loadMoreLockRef.current ||
+      !pagination.hasNextPage
+    ) {
+      return;
+    }
 
+    loadMoreLockRef.current = true;
+    setLoadingMore(true);
     const nextPage = pagination.currentPage + 1;
 
     fetchNIPLoans(nextPage, true);
   }, [
+    loading,
     loadingMore,
     pagination.hasNextPage,
     pagination.currentPage,
     fetchNIPLoans,
   ]);
+
+  const maybeLoadMoreIfShort = useCallback(() => {
+    if (
+      loading ||
+      loadingMore ||
+      !pagination.hasNextPage ||
+      listContentHeightRef.current <= 0 ||
+      listContainerHeightRef.current <= 0
+    ) {
+      return;
+    }
+    if (listContentHeightRef.current <= listContainerHeightRef.current) {
+      loadMore();
+    }
+  }, [loading, loadingMore, pagination.hasNextPage, loadMore]);
+
+  useEffect(() => {
+    if (!loading && nipList.length > 0) {
+      maybeLoadMoreIfShort();
+    }
+  }, [loading, nipList.length, pagination.hasNextPage, maybeLoadMoreIfShort]);
 
   const handleCustomerSelect = (loan) => {
     // List stays visible; block opening collection when account closed / not checked in
@@ -617,7 +652,7 @@ const NIPScreen = ({ navigation }) => {
             */
             {
               label: t("nip.amountPaid"),
-              value: formatAmountOrDash(item?.nipPaidTotal ?? item?.nip_paid_total),
+              value: formatAmountOrDash(item?.nipPaidTotal ?? item?.total_amount_paid),
               valueStyle: styles.nipCardValuePaidTotal,
             },
           ].map((field, index, fields) => (
@@ -683,12 +718,13 @@ const NIPScreen = ({ navigation }) => {
   };
 
   const renderFooter = () => {
-    if (!loadingMore) return null;
+    if (loading || nipList.length === 0) return null;
 
     return (
-      <View style={styles.footerLoader}>
-        <ListSkeleton count={2} />
-      </View>
+      <PaginationListFooter
+        loadingMore={loadingMore}
+        hasNextPage={pagination.hasNextPage}
+      />
     );
   };
 
@@ -914,10 +950,18 @@ const NIPScreen = ({ navigation }) => {
             }
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
+            onLayout={(e) => {
+              listContainerHeightRef.current = e.nativeEvent.layout.height;
+              maybeLoadMoreIfShort();
+            }}
+            onContentSizeChange={(_, h) => {
+              listContentHeightRef.current = h;
+              maybeLoadMoreIfShort();
+            }}
             onEndReached={loadMore}
-            onEndReachedThreshold={0.3}
+            onEndReachedThreshold={0.5}
             ListEmptyComponent={renderEmpty}
-            ListFooterComponent={nipList.length > 0 ? renderFooter : null}
+            ListFooterComponent={renderFooter}
             refreshControl={
               <RefreshControl
                 refreshing={refreshing}

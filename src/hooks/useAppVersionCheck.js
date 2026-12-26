@@ -29,7 +29,8 @@ export function useAppVersionCheck() {
       showWarning(
         t('auth.maintenanceMode'),
         result.message || t('auth.maintenanceInProgress'),
-        [{ text: t('common.retry'), onPress: () => void implRef.current?.() }]
+        [{ text: t('common.retry'), onPress: () => void implRef.current?.() }],
+        { dismissible: false }
       );
       return;
     }

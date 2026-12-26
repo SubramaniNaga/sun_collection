@@ -28,6 +28,7 @@ const AlertProvider = ({ children }) => {
         title={alert?.title}
         message={alert?.message}
         buttons={alert?.buttons}
+        dismissible={alert?.dismissible ?? true}
         onClose={hideAlert}
       />
     </>

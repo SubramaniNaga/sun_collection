@@ -44,7 +44,11 @@ class Collection {
     this.customerId = data.customer_id || null;
     this.employeeId = data.employee_id || null;
     this.collectionDate = data.collection_date || null;
-    this.amountPaid = data.total_amount_paid || '0';
+    // Paid display shows cumulative total_amount_paid; current installment amount_paid kept separately.
+    // Pending vs Paid tab/status on CollectionScreen is driven by the unpaid vs paid API endpoint.
+    this.amountPaid = data.total_amount_paid ?? '0';
+    this.currentAmountPaid = data.amount_paid ?? '0';
+    this.totalAmountPaid = data.total_amount_paid ?? '0';
     this.balanceAmount = data.loanbalanceamount ?? data.balance_amount ?? data.loan_balance_amount ?? '0';
     this.collectionWeek = data.collection_week || null;
     this.notes = data.notes || null;

@@ -359,12 +359,12 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
             {Boolean(
               loan?.customerRegisteredDay ?? loan?.customer_registered_day,
             ) && (
-              <View style={styles.registeredDayBadge}>
-                <Text style={styles.registeredDayText} numberOfLines={1}>
-                  {loan?.customerRegisteredDay ?? loan?.customer_registered_day}
-                </Text>
-              </View>
-            )}
+                <View style={styles.registeredDayBadge}>
+                  <Text style={styles.registeredDayText} numberOfLines={1}>
+                    {loan?.customerRegisteredDay ?? loan?.customer_registered_day}
+                  </Text>
+                </View>
+              )}
           </View>
           <Text style={styles.customerId}>
             ID:{" "}
@@ -387,14 +387,20 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
         <Text style={styles.infoValue}>{formatCurrency(loan?.loanAmount)}</Text>
       </View>
 
-      {loan?.approvedAmount && (
-        <View style={styles.infoRow}>
-          <Text style={styles.infoLabel}>{t("loan.approvedAmount")}</Text>
-          <Text style={styles.infoValue}>
-            {formatCurrency(loan?.approvedAmount)}
-          </Text>
-        </View>
-      )}
+      {(() => {
+        const aathayam = loan?.intrestAmount ?? loan?.intrest_amount;
+        if (aathayam != null && aathayam !== "") {
+          return (
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>{t("loan.interestAmount")}</Text>
+              <Text style={styles.infoValue}>
+                {formatCurrency(aathayam)}
+              </Text>
+            </View>
+          );
+        }
+        return null;
+      })()}
 
       <View style={styles.infoRow}>
         <Text style={styles.infoLabel}>{t("loan.balanceAmount")}</Text>
@@ -404,9 +410,9 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
       </View>
 
       <View style={styles.infoRow}>
-        <Text style={styles.infoLabel}>{t("nip.nipPaidTotal")}</Text>
+        <Text style={styles.infoLabel}>{t("nip.amountPaid")}</Text>
         <Text style={styles.infoValueAmount}>
-          {formatCurrency(loan?.nipPaidTotal ?? loan?.nip_paid_total ?? 0)}
+          {formatCurrency(loan?.nipPaidTotal ?? loan?.total_amount_paid ?? 0)}
         </Text>
       </View>
 
@@ -470,37 +476,25 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
       {/* Payment Type */}
       <View style={styles.formRow}>
         {renderRequiredLabel(t("nip.paymentType"))}
-        <View style={styles.paymentTypesContainer}>
-          {paymentTypes.map((type) => (
-            <TouchableOpacity
-              key={type.key}
-              style={[
-                styles.paymentTypeButton,
-                formData.payment_type === type.key &&
-                  styles.paymentTypeButtonSelected,
-              ]}
-              onPress={() => handlePaymentTypeSelect(type.key)}
-            >
-              <Ionicons
-                name={type.icon}
-                size={16}
-                color={
-                  formData.payment_type === type.key
-                    ? COLORS.white
-                    : COLORS.text.secondary
-                }
-              />
-              <Text
-                style={[
-                  styles.paymentTypeText,
-                  formData.payment_type === type.key &&
-                    styles.paymentTypeTextSelected,
-                ]}
+        <View style={styles.radioButtonContainer}>
+          {paymentTypes.map((type) => {
+            const isSelected = formData.payment_type === type.key;
+            return (
+              <TouchableOpacity
+                key={type.key}
+                style={styles.radioButton}
+                onPress={() => handlePaymentTypeSelect(type.key)}
+                activeOpacity={0.75}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: isSelected }}
               >
-                {type.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
+                <View style={styles.radioButtonCircle}>
+                  {isSelected ? <View style={styles.radioButtonInner} /> : null}
+                </View>
+                <Text style={styles.radioButtonLabel}>{type.label}</Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
       </View>
 
@@ -945,33 +939,34 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: COLORS.error,
   },
-  paymentTypesContainer: {
+  radioButtonContainer: {
     flexDirection: "row",
-    gap: SIZES.base,
+    gap: SIZES.padding * 2,
+    paddingVertical: 4,
   },
-  paymentTypeButton: {
+  radioButton: {
     flexDirection: "row",
     alignItems: "center",
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: SIZES.radius,
-    paddingHorizontal: SIZES.padding,
-    paddingVertical: SIZES.base,
-    backgroundColor: COLORS.white,
-    flex: 1,
+    gap: SIZES.base,
+  },
+  radioButtonCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: COLORS.primary,
+    alignItems: "center",
     justifyContent: "center",
   },
-  paymentTypeButtonSelected: {
+  radioButtonInner: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
     backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
   },
-  paymentTypeText: {
-    marginLeft: SIZES.base * 0.5,
-    fontSize: SIZES.body4,
-    color: COLORS.text.secondary,
-  },
-  paymentTypeTextSelected: {
-    color: COLORS.white,
+  radioButtonLabel: {
+    fontSize: SIZES.body2,
+    color: COLORS.black,
   },
   locationStatus: {
     flexDirection: "row",
