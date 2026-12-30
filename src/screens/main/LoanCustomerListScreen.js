@@ -12,20 +12,19 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { getImageUrl } from "../../api/apiClient";
 import { apiServices } from "../../api/services/apiServices";
-import FormPicker from "../../components/common/FormPicker";
 import Header from "../../components/common/Header";
+import HeaderDayFilter from "../../components/common/HeaderDayFilter";
 import ListLoadError from "../../components/common/ListLoadError";
 import LoanCollectionsModal from "../../components/common/LoanCollectionsModal";
 import PaginationListFooter from "../../components/common/PaginationListFooter";
 import ProfileImage from "../../components/common/ProfileImage";
-import VoiceMicButton from "../../components/common/VoiceMicButton";
+import SearchByInput from "../../components/common/SearchByInput";
 import { applyCalendarTimezoneFromResponse } from "../../config/appToggles";
 import { COLORS, SIZES } from "../../constants/theme";
 import {
@@ -76,7 +75,9 @@ const getLoanListBalance = (item) =>
 
 const LoanCustomerListScreen = ({ navigation }) => {
   const { t, language } = useLanguage();
+  const insets = useSafeAreaInsets();
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchBy, setSearchBy] = useState("customer_no");
   const [registerDayFilter, setRegisterDayFilter] = useState(() =>
     getRegisterDayNameFromDate(),
   );
@@ -86,7 +87,7 @@ const LoanCustomerListScreen = ({ navigation }) => {
     DEBOUNCE_MS_DEFAULT,
   );
   const [loadedQueryKey, setLoadedQueryKey] = useState(null);
-  const activeQueryKey = `${registerDayFilter}|${debouncedSearchQuery.trim()}`;
+  const activeQueryKey = `${registerDayFilter}|${searchBy}|${debouncedSearchQuery.trim()}`;
   const [loanList, setLoanList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -140,7 +141,7 @@ const LoanCustomerListScreen = ({ navigation }) => {
     setLoadingMore(false);
     loadMoreLockRef.current = false;
     setPagination({ currentPage: 1, hasNextPage: false, totalPages: 1 });
-  }, [debouncedSearchQuery]);
+  }, [debouncedSearchQuery, searchBy]);
 
   const fetchLoans = useCallback(
     async (page = 1, append = false, skipPageLoader = false) => {
@@ -164,7 +165,7 @@ const LoanCustomerListScreen = ({ navigation }) => {
           limit: LIMIT,
           approval_status: "",
           loan_status: "",
-          ...(trimmedSearch ? { search: trimmedSearch } : {}),
+          ...(trimmedSearch ? { [searchBy]: trimmedSearch } : {}),
           ...(registerDayFilter ? { register_day: registerDayFilter } : {}),
         });
         throwIfApiFailed(response, t("loan.failedToLoad"));
@@ -210,7 +211,7 @@ const LoanCustomerListScreen = ({ navigation }) => {
         }
       }
     },
-    [activeQueryKey, registerDayFilter, debouncedSearchQuery, t],
+    [activeQueryKey, registerDayFilter, searchBy, debouncedSearchQuery, t],
   );
   fetchLoansRef.current = fetchLoans;
 
@@ -462,24 +463,17 @@ const LoanCustomerListScreen = ({ navigation }) => {
       item?.pending_days,
       item?.pending_weeks,
     );
+    const registerDay =
+      item?.customer_registered_day ??
+      item?.registered_day ??
+      item?.register_day ??
+      null;
     const footerActionIconColor = isNip ? COLORS.error : COLORS.primary;
     const detailFields = [
       {
         label: t("loan.loanAmount"),
         value: formatCurrency(item?.loan_amount),
         valueStyle: isNip ? styles.loanCardValueAmountNip : styles.loanCardValueAmount,
-      },
-      {
-        label: t("loan.interestAmount"),
-        value: formatAmountOrDash(item?.intrest_amount),
-      },
-      {
-        label: t("loan.processingFees"),
-        value: formatAmountOrDash(item?.processing_fees),
-      },
-      {
-        label: t("loan.balanceAmount"),
-        value: formatAmountOrDash(getLoanListBalance(item)),
       },
       ...(item?.approved_amount != null && item?.approved_amount !== ""
         ? [
@@ -490,10 +484,22 @@ const LoanCustomerListScreen = ({ navigation }) => {
           ]
         : []),
       {
+        label: t("loan.processingFees"),
+        value: formatAmountOrDash(item?.processing_fees),
+      },
+      {
+        label: t("loan.interestAmount"),
+        value: formatAmountOrDash(item?.intrest_amount),
+      },
+      {
         label: t("nip.amountPaid"),
         value: formatAmountOrDash(
           item?.total_paid_amount ?? item?.total_amount_paid,
         ),
+      },
+      {
+        label: t("loan.balanceAmount"),
+        value: formatAmountOrDash(getLoanListBalance(item)),
       },
     ];
     const statusBadge = (
@@ -550,6 +556,7 @@ const LoanCustomerListScreen = ({ navigation }) => {
             <Text style={styles.headerMetaText} numberOfLines={1}>
               {item?.branch ?? "—"}-{item?.line_name ?? "—"} - {item?.loan_period ?? item?.loanPeriod ?? "—"}/
               {item?.loan_type_name ?? item?.loanTypeName ?? "—"}
+              {registerDay ? ` - ${registerDay}` : ""}
             </Text>
           </View>
         </View>
@@ -688,73 +695,22 @@ const LoanCustomerListScreen = ({ navigation }) => {
         showBackButton={true}
         onBackPress={() => safeGoBack(navigation)}
         rightComponent={
-          <TouchableOpacity
-            onPress={handleAddPress}
-            style={styles.headerAddButton}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="add" size={24} color={COLORS.white} />
-          </TouchableOpacity>
+          <HeaderDayFilter
+            value={registerDayFilter}
+            onValueChange={handleRegisterDayChange}
+            options={registerDayOptions}
+          />
         }
       />
 
       <View style={styles.searchSection}>
-        <View style={styles.searchRow}>
-          <View style={styles.searchInputWrapper}>
-            <Ionicons
-              name="search"
-              size={20}
-              color={COLORS.primary}
-              style={styles.searchIcon}
-            />
-            <TextInput
-              style={styles.searchInput}
-              placeholder={
-                language === "en"
-                  ? "Search by name, phone or ID"
-                  : t("loan.searchPlaceholder")
-              }
-              placeholderTextColor={COLORS.text.secondary}
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              clearButtonMode="while-editing"
-              returnKeyType="search"
-              onSubmitEditing={Keyboard.dismiss}
-              numberOfLines={1}
-              multiline={false}
-              ellipsizeMode="tail"
-              adjustsFontSizeToFit={true}
-              minimumFontScale={0.8}
-            />
-            <VoiceMicButton value={searchQuery} onChangeText={setSearchQuery} />
-            {searchQuery.length > 0 && (
-              <TouchableOpacity
-                style={styles.clearButton}
-                onPress={() => setSearchQuery("")}
-              >
-                <Ionicons
-                  name="close-circle"
-                  size={16}
-                  color={COLORS.text.secondary}
-                />
-              </TouchableOpacity>
-            )}
-          </View>
-
-          <View style={styles.dayFilterWrapper}>
-            <FormPicker
-              value={registerDayFilter}
-              onValueChange={handleRegisterDayChange}
-              items={registerDayOptions}
-              placeholder={t("common.all")}
-              modalTitle={t("customer.registerDay")}
-              compact
-              compactUseFullLabel
-              fitSheetToContent
-              style={styles.dayFilterPicker}
-            />
-          </View>
-        </View>
+        <SearchByInput
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          searchBy={searchBy}
+          onSearchByChange={setSearchBy}
+          onSubmitEditing={Keyboard.dismiss}
+        />
       </View>
 
       <View style={styles.loanListWrap}>
@@ -772,7 +728,10 @@ const LoanCustomerListScreen = ({ navigation }) => {
             contentContainerStyle={
               loanList.length === 0
                 ? styles.customerListContainerEmpty
-                : styles.customerListContainer
+                : [
+                    styles.customerListContainer,
+                    { paddingBottom: insets.bottom + 96 },
+                  ]
             }
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
@@ -829,6 +788,16 @@ const LoanCustomerListScreen = ({ navigation }) => {
           </View>
         </TouchableOpacity>
       </Modal>
+
+      <TouchableOpacity
+        style={[styles.fab, { bottom: Math.max(insets.bottom, 16) + 16 }]}
+        onPress={handleAddPress}
+        activeOpacity={0.85}
+        accessibilityRole="button"
+        accessibilityLabel={t("customer.addCustomer")}
+      >
+        <Ionicons name="add" size={28} color={COLORS.white} />
+      </TouchableOpacity>
 
       <LoanCollectionsModal
         visible={collectionsModalLoanId != null}
@@ -1166,6 +1135,22 @@ const styles = StyleSheet.create({
     padding: SIZES.padding / 2,
     justifyContent: "center",
     alignItems: "center",
+  },
+  fab: {
+    position: "absolute",
+    right: 20,
+    bottom: 24,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: COLORS.primary,
+    alignItems: "center",
+    justifyContent: "center",
+    elevation: 6,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 5,
   },
 });
 

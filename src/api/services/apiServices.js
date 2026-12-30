@@ -680,7 +680,24 @@ export const apiServices = {
           const stored = await AsyncStorage.getItem("lineId");
           lineId = stored;
         }
-        const params = { search: search.trim(), line_id: lineId };
+        const params = { line_id: lineId };
+        const customerNo =
+          filters.customer_no != null ? String(filters.customer_no).trim() : "";
+        const customerName =
+          filters.customer_name != null
+            ? String(filters.customer_name).trim()
+            : "";
+        const customerPhone =
+          filters.customer_phone != null
+            ? String(filters.customer_phone).trim()
+            : "";
+        const searchTerm = search != null ? String(search).trim() : "";
+        if (customerNo) params.customer_no = customerNo;
+        if (customerName) params.customer_name = customerName;
+        if (customerPhone) params.customer_phone = customerPhone;
+        if (!customerNo && !customerName && !customerPhone && searchTerm) {
+          params.search = searchTerm;
+        }
         const loanType =
           filters.loan_type != null
             ? String(filters.loan_type).trim().toLowerCase()
@@ -782,6 +799,9 @@ export const apiServices = {
           );
         }
         const {
+          customer_no = "",
+          customer_name = "",
+          customer_phone = "",
           search = "",
           approval_status = "",
           loan_status = "",
@@ -792,6 +812,12 @@ export const apiServices = {
         const registerDay =
           register_day != null ? String(register_day).trim() : "";
         const searchTerm = search != null ? String(search).trim() : "";
+        const customerNo =
+          customer_no != null ? String(customer_no).trim() : "";
+        const customerName =
+          customer_name != null ? String(customer_name).trim() : "";
+        const customerPhone =
+          customer_phone != null ? String(customer_phone).trim() : "";
         const requestParams = {
           branch_id: branchId || 1,
           line_id: lineIdsString,
@@ -800,6 +826,9 @@ export const apiServices = {
           page,
           limit,
           ...(registerDay ? { register_day: registerDay } : {}),
+          ...(customerNo ? { customer_no: customerNo } : {}),
+          ...(customerName ? { customer_name: customerName } : {}),
+          ...(customerPhone ? { customer_phone: customerPhone } : {}),
           ...(searchTerm ? { search: searchTerm } : {}),
         };
         console.log(
@@ -836,6 +865,9 @@ export const apiServices = {
           );
         }
         const {
+          customer_no = "",
+          customer_name = "",
+          customer_phone = "",
           search = "",
           page = 1,
           limit = 20,
@@ -845,10 +877,20 @@ export const apiServices = {
         } = params;
         const registerDay =
           register_day != null ? String(register_day).trim() : "";
+        const customerNo =
+          customer_no != null ? String(customer_no).trim() : "";
+        const customerName =
+          customer_name != null ? String(customer_name).trim() : "";
+        const customerPhone =
+          customer_phone != null ? String(customer_phone).trim() : "";
+        const searchTerm = search != null ? String(search).trim() : "";
         const requestParams = {
           branch_id: branchId || 1,
           line_id: lineIdsString,
-          ...(search && { search }),
+          ...(customerNo ? { customer_no: customerNo } : {}),
+          ...(customerName ? { customer_name: customerName } : {}),
+          ...(customerPhone ? { customer_phone: customerPhone } : {}),
+          ...(searchTerm ? { search: searchTerm } : {}),
           page,
           limit,
           ...(nip_type != null && nip_type !== "" ? { nip_type } : {}),
@@ -1410,11 +1452,27 @@ export const apiServices = {
 
     getRegisteredDayCollections: async (params = {}) => {
       try {
-        const { registered_day = "", search = "", page, limit } = params;
-        const searchTrimmed =
-          typeof search === "string" ? search.trim() : "";
+        const {
+          registered_day = "",
+          customer_no = "",
+          customer_name = "",
+          customer_phone = "",
+          search = "",
+          page,
+          limit,
+        } = params;
+        const searchTrimmed = typeof search === "string" ? search.trim() : "";
+        const customerNoTrimmed =
+          typeof customer_no === "string" ? customer_no.trim() : "";
+        const customerNameTrimmed =
+          typeof customer_name === "string" ? customer_name.trim() : "";
+        const customerPhoneTrimmed =
+          typeof customer_phone === "string" ? customer_phone.trim() : "";
         const requestParams = {
           ...(registered_day && { registered_day }),
+          ...(customerNoTrimmed && { customer_no: customerNoTrimmed }),
+          ...(customerNameTrimmed && { customer_name: customerNameTrimmed }),
+          ...(customerPhoneTrimmed && { customer_phone: customerPhoneTrimmed }),
           ...(searchTrimmed && { search: searchTrimmed }),
           ...(page != null && { page }),
           ...(limit != null && { limit }),
@@ -1457,19 +1515,29 @@ export const apiServices = {
           page = 1,
           limit = 10,
           collection_date = "",
+          customer_no = "",
+          customer_name = "",
           customer_phone = "",
           search = "",
           customer_id = "",
           loan_type = "",
         } = params;
         const searchTrimmed = typeof search === "string" ? search.trim() : "";
+        const customerNoTrimmed =
+          typeof customer_no === "string" ? customer_no.trim() : "";
+        const customerNameTrimmed =
+          typeof customer_name === "string" ? customer_name.trim() : "";
+        const customerPhoneTrimmed =
+          typeof customer_phone === "string" ? customer_phone.trim() : "";
         const requestParams = {
           page,
           limit,
           branch_id: branchId,
           line_id: lineIdsString,
           ...(collection_date && { collection_date }),
-          ...(customer_phone && { customer_phone }),
+          ...(customerNoTrimmed && { customer_no: customerNoTrimmed }),
+          ...(customerNameTrimmed && { customer_name: customerNameTrimmed }),
+          ...(customerPhoneTrimmed && { customer_phone: customerPhoneTrimmed }),
           ...(searchTrimmed && { search: searchTrimmed }),
           ...(customer_id && { customer_id }),
           ...(loan_type && { loan_type }),
@@ -1528,19 +1596,29 @@ export const apiServices = {
           page = 1,
           limit = 20,
           collection_date = "",
+          customer_no = "",
+          customer_name = "",
           customer_phone = "",
           search = "",
           customer_id = "",
           loan_type = "",
         } = params;
         const searchTrimmed = typeof search === "string" ? search.trim() : "";
+        const customerNoTrimmed =
+          typeof customer_no === "string" ? customer_no.trim() : "";
+        const customerNameTrimmed =
+          typeof customer_name === "string" ? customer_name.trim() : "";
+        const customerPhoneTrimmed =
+          typeof customer_phone === "string" ? customer_phone.trim() : "";
         const requestParams = {
           page,
           limit,
           branch_id: branchId,
           line_id: lineIdsString,
           ...(collection_date && { collection_date }),
-          ...(customer_phone && { customer_phone }),
+          ...(customerNoTrimmed && { customer_no: customerNoTrimmed }),
+          ...(customerNameTrimmed && { customer_name: customerNameTrimmed }),
+          ...(customerPhoneTrimmed && { customer_phone: customerPhoneTrimmed }),
           ...(searchTrimmed && { search: searchTrimmed }),
           ...(customer_id && { customer_id }),
           ...(loan_type && { loan_type }),
@@ -1583,15 +1661,27 @@ export const apiServices = {
           page = 1,
           limit = 20,
           delay_unit = "weeks",
+          customer_no = "",
+          customer_name = "",
+          customer_phone = "",
           search = "",
         } = params;
         const searchTrimmed = typeof search === "string" ? search.trim() : "";
+        const customerNoTrimmed =
+          typeof customer_no === "string" ? customer_no.trim() : "";
+        const customerNameTrimmed =
+          typeof customer_name === "string" ? customer_name.trim() : "";
+        const customerPhoneTrimmed =
+          typeof customer_phone === "string" ? customer_phone.trim() : "";
         const requestParams = {
           branch_id: branchId,
           line_id: lineIdsString,
           delay_unit,
           page,
           limit,
+          ...(customerNoTrimmed && { customer_no: customerNoTrimmed }),
+          ...(customerNameTrimmed && { customer_name: customerNameTrimmed }),
+          ...(customerPhoneTrimmed && { customer_phone: customerPhoneTrimmed }),
           ...(searchTrimmed && { search: searchTrimmed }),
         };
         // console.log(

@@ -12,6 +12,7 @@ import Header from '../../components/common/Header';
 import ListLoadError from '../../components/common/ListLoadError';
 import PaginationListFooter from '../../components/common/PaginationListFooter';
 import ProfileImage from '../../components/common/ProfileImage';
+import SearchByInput from '../../components/common/SearchByInput';
 import VoiceMicButton from '../../components/common/VoiceMicButton';
 import { COLORS, SIZES } from '../../constants/theme';
 import { DEBOUNCE_MS_DEFAULT } from '../../hooks/useDebouncedValue';
@@ -142,6 +143,9 @@ const CollectionScreen = ({ navigation }) => {
   const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   const [searchText, setSearchText] = useState('');
+  const [searchBy, setSearchBy] = useState('customer_no');
+  const searchByRef = useRef(searchBy);
+  searchByRef.current = searchBy;
   const [selectedDate, setSelectedDate] = useState(getCalendarDate());
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [pendingList, setPendingList] = useState([]);
@@ -236,11 +240,11 @@ const CollectionScreen = ({ navigation }) => {
     return balanceAmount === 0 && completedCount === 0;
   };
 
-  /** Always pass query via `search` so backend matches name, phone (partial or full), customer no, or ID. */
-  const buildSearchParams = useCallback((searchQuery) => {
+  /** Send the selected search filter field (`customer_no`, `customer_name`, or `customer_phone`). */
+  const buildSearchParams = useCallback((searchQuery, field = searchByRef.current) => {
     const trimmed = (searchQuery || '').trim();
     if (!trimmed) return {};
-    return { search: trimmed };
+    return { [field]: trimmed };
   }, []);
 
   const fetchUnpaidCollections = useCallback(async (page = 1, append = false, searchQuery = '', collectionDate = null, skipPageLoader = false) => {
@@ -372,6 +376,22 @@ const CollectionScreen = ({ navigation }) => {
       loadActiveCollections(searchQuery, collectionDate);
     },
     [loadActiveCollections]
+  );
+
+  const handleSearchByChange = useCallback(
+    (nextField) => {
+      if (nextField === searchByRef.current) return;
+      searchByRef.current = nextField;
+      setSearchBy(nextField);
+      if (searchDebounceRef.current) {
+        clearTimeout(searchDebounceRef.current);
+      }
+      setIsSearchPending(false);
+      if (searchTextRef.current.trim()) {
+        refreshListsForFilters(searchTextRef.current, selectedDateRef.current);
+      }
+    },
+    [refreshListsForFilters],
   );
 
   const handleRefresh = useCallback(async () => {
@@ -696,6 +716,17 @@ const CollectionScreen = ({ navigation }) => {
     setPaymentErrors(errors);
     return Object.keys(errors).length === 0;
   };
+
+  useEffect(() => {
+    if (!paymentErrors.aadharImage) return;
+    if (
+      !aadharCheckLoading &&
+      !aadharCheckError &&
+      (aadharPresent === true || (aadharPresent === false && Boolean(aadharImage)))
+    ) {
+      setPaymentErrors((prev) => ({ ...prev, aadharImage: '' }));
+    }
+  }, [aadharCheckLoading, aadharCheckError, aadharPresent, aadharImage, paymentErrors.aadharImage]);
 
   const handleSubmitPayment = async () => {
     if (!guardAttendanceGatedEntry(t)) return;
@@ -1096,6 +1127,19 @@ const CollectionScreen = ({ navigation }) => {
         title={t('collection.title')}
         showBackButton={true}
         onBackPress={() => safeGoBack(navigation)}
+        rightComponent={
+          <Pressable
+            style={styles.headerDateButton}
+            onPress={() => setShowDatePicker(true)}
+            accessibilityRole="button"
+            accessibilityLabel={t('collection.selectDate')}
+          >
+            <Ionicons name="calendar-outline" size={16} color={COLORS.primary} />
+            <Text style={styles.headerDateText} numberOfLines={1}>
+              {`${formatDisplayDate(selectedDate)} -- ${formatDisplayDateWithDay(selectedDate)}`}
+            </Text>
+          </Pressable>
+        }
       />
 
       <View style={styles.content}>
@@ -1107,30 +1151,13 @@ const CollectionScreen = ({ navigation }) => {
         />
 
         <View style={styles.filtersSection}>
-          <View style={styles.searchRow}>
-            <View style={styles.searchContainer}>
-              <Ionicons name="search" size={20} color={COLORS.text.tertiary} style={styles.searchIcon} />
-              <TextInput
-                style={styles.searchInput}
-                placeholder={t('common.search')}
-                placeholderTextColor={COLORS.text.tertiary}
-                value={searchText}
-                onChangeText={setSearchText}
-                returnKeyType="search"
-                onSubmitEditing={Keyboard.dismiss}
-              />
-              <VoiceMicButton value={searchText} onChangeText={setSearchText} />
-            </View>
-            <Pressable
-              style={styles.datePickerButton}
-              onPress={() => setShowDatePicker(true)}
-            >
-              <Ionicons name="calendar-outline" size={18} color={COLORS.primary} />
-              <Text style={styles.datePickerText}>
-                {formatDisplayDate(selectedDate) + ' -- ' + formatDisplayDateWithDay(selectedDate)}
-              </Text>
-            </Pressable>
-          </View>
+          <SearchByInput
+            value={searchText}
+            onChangeText={setSearchText}
+            searchBy={searchBy}
+            onSearchByChange={handleSearchByChange}
+            onSubmitEditing={Keyboard.dismiss}
+          />
 
           {showDatePicker && (
             Platform.OS === 'ios' ? (
@@ -1408,16 +1435,16 @@ const CollectionScreen = ({ navigation }) => {
                             const enteredAmount = parseFloat(digitsOnly);
                             if (!isInitialZeroBalancePayment(selectedCollection) && !isNaN(enteredAmount) && enteredAmount > balanceAmount) {
                               setCollectedAmount(formatAmountPlain(balanceAmount));
-                              setPaymentErrors({
-                                ...paymentErrors,
+                              setPaymentErrors((prev) => ({
+                                ...prev,
                                 collectedAmount: `${t('collection.amountCannotExceed')} (${selectedCollection.getFormattedBalanceAmount()})`,
-                              });
+                              }));
                               return;
                             }
                           }
                           setCollectedAmount(digitsOnly);
                           if (paymentErrors.collectedAmount) {
-                            setPaymentErrors({ ...paymentErrors, collectedAmount: '' });
+                            setPaymentErrors((prev) => ({ ...prev, collectedAmount: '' }));
                           }
                         }}
                       />
@@ -1430,16 +1457,16 @@ const CollectionScreen = ({ navigation }) => {
                             const enteredAmount = parseFloat(digitsOnly);
                             if (!isInitialZeroBalancePayment(selectedCollection) && !isNaN(enteredAmount) && enteredAmount > balanceAmount) {
                               setCollectedAmount(formatAmountPlain(balanceAmount));
-                              setPaymentErrors({
-                                ...paymentErrors,
+                              setPaymentErrors((prev) => ({
+                                ...prev,
                                 collectedAmount: `${t('collection.amountCannotExceed')} (${selectedCollection.getFormattedBalanceAmount()})`,
-                              });
+                              }));
                               return;
                             }
                           }
                           setCollectedAmount(digitsOnly);
                           if (paymentErrors.collectedAmount) {
-                            setPaymentErrors({ ...paymentErrors, collectedAmount: '' });
+                            setPaymentErrors((prev) => ({ ...prev, collectedAmount: '' }));
                           }
                         }}
                       />
@@ -1543,46 +1570,33 @@ const styles = StyleSheet.create({
     paddingTop: SIZES.padding,
     paddingBottom: SIZES.base,
   },
-  searchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SIZES.base,
-  },
-  searchContainer: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.lightGray,
-    borderRadius: SIZES.radius,
-    paddingHorizontal: SIZES.padding,
-    paddingVertical: SIZES.padding / 2,
-    height: 44, // Consistent height for both components
-  },
-  datePickerButton: {
-    flex: 1,
+  headerDateButton: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: COLORS.white,
     borderRadius: SIZES.radius,
-    paddingHorizontal: SIZES.padding,
-    paddingVertical: SIZES.padding / 2,
+    paddingHorizontal: 10,
+    height: 36,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: SIZES.base / 2,
-    height: 44, // Consistent height for both components
+    borderColor: COLORS.white,
+    gap: 6,
+    flexShrink: 0,
   },
-  datePickerText: {
-    fontSize: SIZES.body3,
-    color: COLORS.black,
+  headerDateText: {
+    fontSize: SIZES.body4,
+    fontWeight: '600',
+    color: COLORS.primary,
   },
   searchIcon: {
-    marginRight: SIZES.base,
+    marginRight: 6,
   },
   searchInput: {
     flex: 1,
-    fontSize: SIZES.body2,
+    minWidth: 0,
+    fontSize: SIZES.body3,
     color: COLORS.black,
-    height: 44, // Match container height
+    height: 44,
+    paddingVertical: 0,
   },
   tabBar: {
     flexDirection: 'row',

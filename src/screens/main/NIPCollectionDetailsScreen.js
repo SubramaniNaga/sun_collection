@@ -199,6 +199,13 @@ const NIPCollectionDetailsScreen = ({ navigation, route }) => {
     if (amountError) setAmountError("");
   };
 
+  useEffect(() => {
+    if (!aadharError) return;
+    if (!aadharCheckLoading && !aadharCheckError && (aadharPresent === true || Boolean(aadharImage))) {
+      setAadharError("");
+    }
+  }, [aadharError, aadharCheckLoading, aadharCheckError, aadharPresent, aadharImage]);
+
   const handlePaymentTypeSelect = (type) => {
     setFormData((prev) => ({
       ...prev,

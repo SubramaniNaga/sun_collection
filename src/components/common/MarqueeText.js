@@ -228,9 +228,9 @@ const MarqueeText = ({
           numberOfLines={1}
           ellipsizeMode="clip"
           style={[
+            styles.centerText,
             style,
             androidTextFix,
-            styles.centerText,
             { lineHeight },
           ]}
         >

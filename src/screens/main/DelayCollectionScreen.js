@@ -1,19 +1,16 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
   Image,
-  Keyboard,
   Linking,
   Modal,
-  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -21,7 +18,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { getImageUrl } from '../../api/apiClient';
 import { apiServices } from '../../api/services/apiServices';
 import Header from '../../components/common/Header';
-import VoiceMicButton from '../../components/common/VoiceMicButton';
+import HeaderDayFilter from '../../components/common/HeaderDayFilter';
+import SearchByInput from '../../components/common/SearchByInput';
 import { COLORS, SIZES } from '../../constants/theme';
 import { DEBOUNCE_MS_DEFAULT } from '../../hooks/useDebouncedValue';
 import { useLanguage } from '../../store/LanguageContext';
@@ -40,8 +38,8 @@ const parseDelayList = (response) => {
 const DelayCollectionScreen = ({ navigation, route }) => {
   const { t } = useLanguage();
   const [delayUnit, setDelayUnit] = useState(route?.params?.delayUnit === 'days' ? 'days' : 'weeks');
-  const [showUnitDropdown, setShowUnitDropdown] = useState(false);
   const [searchText, setSearchText] = useState('');
+  const [searchBy, setSearchBy] = useState('customer_no');
   const [list, setList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isSearchPending, setIsSearchPending] = useState(false);
@@ -58,6 +56,8 @@ const DelayCollectionScreen = ({ navigation, route }) => {
 
   const searchTextRef = useRef(searchText);
   searchTextRef.current = searchText;
+  const searchByRef = useRef(searchBy);
+  searchByRef.current = searchBy;
   const delayUnitRef = useRef(delayUnit);
   delayUnitRef.current = delayUnit;
   const loadMoreLockRef = useRef(false);
@@ -65,7 +65,13 @@ const DelayCollectionScreen = ({ navigation, route }) => {
   const fetchRequestIdRef = useRef(0);
   const fetchListRef = useRef(async () => {});
 
-  const delayUnitLabel = delayUnit === 'days' ? t('collection.dailyTab') : t('collection.weeklyTab');
+  const delayUnitOptions = useMemo(
+    () => [
+      { label: t('collection.weeklyTab'), value: 'weeks' },
+      { label: t('collection.dailyTab'), value: 'days' },
+    ],
+    [t],
+  );
 
   const fetchList = useCallback(async (page = 1, append = false, searchQuery = '', skipLoader = false) => {
     const requestId = page === 1 && !append ? ++fetchRequestIdRef.current : fetchRequestIdRef.current;
@@ -80,7 +86,7 @@ const DelayCollectionScreen = ({ navigation, route }) => {
         page,
         limit: PAGE_LIMIT,
         delay_unit: delayUnitRef.current,
-        ...(searchTrimmed ? { search: searchTrimmed } : {}),
+        ...(searchTrimmed ? { [searchByRef.current]: searchTrimmed } : {}),
       });
       if (requestId !== fetchRequestIdRef.current) return;
       throwIfApiFailed(response, t('collection.failedToLoad'));
@@ -148,6 +154,23 @@ const DelayCollectionScreen = ({ navigation, route }) => {
     };
   }, [searchText, fetchList]);
 
+  const handleSearchByChange = useCallback(
+    (nextField) => {
+      if (nextField === searchByRef.current) return;
+      searchByRef.current = nextField;
+      setSearchBy(nextField);
+      if (String(searchTextRef.current || '').trim()) {
+        if (searchDebounceRef.current) {
+          clearTimeout(searchDebounceRef.current);
+        }
+        setIsSearchPending(false);
+        setLoading(true);
+        fetchList(1, false, searchTextRef.current);
+      }
+    },
+    [fetchList],
+  );
+
   const handleRefresh = useCallback(() => {
     if (refreshing) return;
     setRefreshing(true);
@@ -162,7 +185,6 @@ const DelayCollectionScreen = ({ navigation, route }) => {
   }, [loading, loadingMore, pagination, fetchList]);
 
   const handleDelayUnitChange = (unit) => {
-    setShowUnitDropdown(false);
     if (unit === delayUnit) return;
     setDelayUnit(unit);
   };
@@ -244,6 +266,7 @@ const DelayCollectionScreen = ({ navigation, route }) => {
     return (
       <View style={styles.listItem}>
         <View style={styles.collectionCardHeader}>
+          {/* Profile photo hidden
           <TouchableOpacity
             style={styles.collectionCardPhotoWrap}
             onPress={() => openPhotoModal(item?.customer_photo)}
@@ -263,6 +286,7 @@ const DelayCollectionScreen = ({ navigation, route }) => {
               />
             )}
           </TouchableOpacity>
+          */}
           <View style={styles.collectionCardHeaderBody}>
             <View style={styles.collectionCardNameRow}>
               <Text
@@ -275,12 +299,28 @@ const DelayCollectionScreen = ({ navigation, route }) => {
             </View>
             <View style={styles.itemMetaRow}>
               <View style={styles.itemMetaGroup}>
-                <Text style={styles.itemMetaLeft}>{t('loan.balance')}:</Text>
-                <Text style={styles.itemMetaRight}>{formatBalance(item?.balance_amount)}</Text>
+                <Text style={styles.itemMetaLeft} numberOfLines={1}>
+                  {t('nip.amountPaid')}
+                </Text>
+                <Text style={styles.itemMetaRight} numberOfLines={1}>
+                  {formatBalance(item?.total_amount_paid)}
+                </Text>
               </View>
               <View style={styles.itemMetaGroup}>
-                <Text style={styles.itemMetaLeft}>{unpaidLabel}:</Text>
-                <Text style={styles.itemMetaRight}>{unpaidValue ?? '—'}</Text>
+                <Text style={styles.itemMetaLeft} numberOfLines={1}>
+                  {t('loan.balance')}
+                </Text>
+                <Text style={styles.itemMetaRight} numberOfLines={1}>
+                  {formatBalance(item?.balance_amount)}
+                </Text>
+              </View>
+              <View style={[styles.itemMetaGroup, styles.itemMetaGroupEnd]}>
+                <Text style={styles.itemMetaLeft} numberOfLines={1}>
+                  {unpaidLabel}
+                </Text>
+                <Text style={styles.itemMetaRight} numberOfLines={1}>
+                  {unpaidValue ?? '—'}
+                </Text>
               </View>
             </View>
           </View>
@@ -296,31 +336,23 @@ const DelayCollectionScreen = ({ navigation, route }) => {
         title={t('collection.delayedTitle')}
         showBackButton
         onBackPress={() => safeGoBack(navigation)}
+        rightComponent={
+          <HeaderDayFilter
+            value={delayUnit}
+            onValueChange={handleDelayUnitChange}
+            options={delayUnitOptions}
+          />
+        }
       />
 
       <View style={styles.content}>
         <View style={styles.filtersSection}>
-          <View style={styles.searchRow}>
-            <View style={styles.searchContainer}>
-              <Ionicons name="search" size={20} color={COLORS.text.tertiary} style={styles.searchIcon} />
-              <TextInput
-                style={styles.searchInput}
-                placeholder={t('common.search')}
-                placeholderTextColor={COLORS.text.tertiary}
-                value={searchText}
-                onChangeText={setSearchText}
-                returnKeyType="search"
-                onSubmitEditing={Keyboard.dismiss}
-              />
-              <VoiceMicButton value={searchText} onChangeText={setSearchText} />
-            </View>
-            <Pressable style={styles.unitDropdown} onPress={() => setShowUnitDropdown(true)}>
-              <Text style={styles.unitDropdownText} numberOfLines={1}>
-                {delayUnitLabel}
-              </Text>
-              <Ionicons name="chevron-down" size={16} color={COLORS.primary} />
-            </Pressable>
-          </View>
+          <SearchByInput
+            value={searchText}
+            onChangeText={setSearchText}
+            searchBy={searchBy}
+            onSearchByChange={handleSearchByChange}
+          />
         </View>
 
         {loading || isSearchPending ? (
@@ -365,34 +397,6 @@ const DelayCollectionScreen = ({ navigation, route }) => {
       </View>
 
       <Modal
-        visible={showUnitDropdown}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowUnitDropdown(false)}
-      >
-        <Pressable style={styles.dropdownOverlay} onPress={() => setShowUnitDropdown(false)}>
-          <View style={styles.dropdownSheet}>
-            <Pressable
-              style={[styles.dropdownOption, delayUnit === 'weeks' && styles.dropdownOptionActive]}
-              onPress={() => handleDelayUnitChange('weeks')}
-            >
-              <Text style={[styles.dropdownOptionText, delayUnit === 'weeks' && styles.dropdownOptionTextActive]}>
-                {t('collection.weeklyTab')}
-              </Text>
-            </Pressable>
-            <Pressable
-              style={[styles.dropdownOption, delayUnit === 'days' && styles.dropdownOptionActive]}
-              onPress={() => handleDelayUnitChange('days')}
-            >
-              <Text style={[styles.dropdownOptionText, delayUnit === 'days' && styles.dropdownOptionTextActive]}>
-                {t('collection.dailyTab')}
-              </Text>
-            </Pressable>
-          </View>
-        </Pressable>
-      </Modal>
-
-      <Modal
         visible={photoModalVisible}
         transparent
         animationType="fade"
@@ -428,79 +432,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: SIZES.padding,
     paddingTop: SIZES.padding,
     paddingBottom: SIZES.base,
-  },
-  searchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SIZES.base,
-  },
-  searchContainer: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.lightGray,
-    borderRadius: SIZES.radius,
-    paddingHorizontal: SIZES.padding,
-    paddingVertical: SIZES.padding / 2,
-    height: 44,
-  },
-  searchIcon: {
-    marginRight: SIZES.base,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: SIZES.body2,
-    color: COLORS.black,
-    height: 44,
-  },
-  unitDropdown: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: COLORS.white,
-    borderRadius: SIZES.radius,
-    paddingHorizontal: SIZES.padding,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    height: 44,
-    minWidth: 118,
-    gap: SIZES.base / 2,
-  },
-  unitDropdownText: {
-    fontSize: SIZES.body3,
-    color: COLORS.black,
-    fontWeight: '600',
-  },
-  dropdownOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.35)',
-    justifyContent: 'flex-start',
-    paddingTop: 110,
-    paddingHorizontal: SIZES.padding,
-    alignItems: 'flex-end',
-  },
-  dropdownSheet: {
-    width: 160,
-    backgroundColor: COLORS.white,
-    borderRadius: SIZES.radius,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  dropdownOption: {
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-  },
-  dropdownOptionActive: {
-    backgroundColor: COLORS.lightGray,
-  },
-  dropdownOptionText: {
-    fontSize: SIZES.body3,
-    color: COLORS.text.primary,
-    fontWeight: '600',
-  },
-  dropdownOptionTextActive: {
-    color: COLORS.primary,
   },
   flatListContent: {
     paddingHorizontal: SIZES.padding,
@@ -540,10 +471,10 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   collectionCardNameLine: {
-    fontSize: SIZES.body1,
+    fontSize: SIZES.body2,
     fontWeight: '600',
     color: COLORS.black,
-    lineHeight: Math.round((SIZES.body1 || 16) * 1.25),
+    lineHeight: Math.round((SIZES.body2 || 16) * 1.25),
   },
   collectionCardNameLineInline: {
     flex: 1,
@@ -579,14 +510,18 @@ const styles = StyleSheet.create({
   itemMetaRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: SIZES.base,
+    alignItems: 'flex-start',
+    gap: 8,
+    marginTop: 2,
   },
   itemMetaGroup: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'column',
+    alignItems: 'flex-start',
     minWidth: 0,
+  },
+  itemMetaGroupEnd: {
+    alignItems: 'flex-end',
   },
   itemRow: {
     flexDirection: 'row',
@@ -604,14 +539,14 @@ const styles = StyleSheet.create({
     marginBottom: 0,
   },
   itemMetaLeft: {
-    fontSize: SIZES.body3,
-    color: COLORS.text.secondary,
+    fontSize: SIZES.body5,
+    color: COLORS.text.tertiary,
   },
   itemMetaRight: {
     fontSize: SIZES.body3,
-    color: COLORS.text.secondary,
-    marginLeft: SIZES.base / 2,
-    flexShrink: 1,
+    fontWeight: '600',
+    color: COLORS.text.primary,
+    marginTop: 1,
   },
   center: {
     flex: 1,

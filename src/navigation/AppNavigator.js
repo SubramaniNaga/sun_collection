@@ -101,7 +101,7 @@ const HomeStack = () => (
         fontSize: SIZES.h3,
         color: COLORS.white,
       },
-      headerTitleAlign: 'center',
+      headerTitleAlign: 'left',
     }}
   >
     <Stack.Screen 

@@ -17,7 +17,6 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   useWindowDimensions,
   View
@@ -33,7 +32,7 @@ import { getImageUrl } from "../../api/apiClient";
 import ListLoadError from "../../components/common/ListLoadError";
 import PaginationListFooter from "../../components/common/PaginationListFooter";
 import ProfileImage from "../../components/common/ProfileImage";
-import VoiceMicButton from "../../components/common/VoiceMicButton";
+import SearchByInput from "../../components/common/SearchByInput";
 
 import { applyCalendarTimezoneFromResponse } from "../../config/appToggles";
 import { COLORS, SIZES } from "../../constants/theme";
@@ -108,6 +107,7 @@ const NIPScreen = ({ navigation }) => {
   const styles = useMemo(() => createNipScreenStyles(language), [language]);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchBy, setSearchBy] = useState("customer_no");
   const [registerDayFilter, setRegisterDayFilter] = useState(() =>
     getRegisterDayNameFromDate(),
   );
@@ -138,7 +138,7 @@ const NIPScreen = ({ navigation }) => {
 
   const [nipTypeTab, setNipTypeTab] = useState(1);
   const [loanTypeTab, setLoanTypeTab] = useState("weekly"); // weekly (1) | daily (2)
-  const activeQueryKey = `${nipTypeTab}|${loanTypeTab}|${registerDayFilter}|${debouncedSearchQuery.trim()}`;
+  const activeQueryKey = `${nipTypeTab}|${loanTypeTab}|${registerDayFilter}|${searchBy}|${debouncedSearchQuery.trim()}`;
 
   const [nipList, setNipList] = useState([]);
 
@@ -275,8 +275,9 @@ const NIPScreen = ({ navigation }) => {
         }
 
         const loanTypeIdForApi = loanTypeTab === "daily" ? 2 : 1;
+        const trimmedSearch = debouncedSearchQuery.trim();
         const response = await apiServices.loan.getNIPList({
-          search: debouncedSearchQuery.trim(),
+          ...(trimmedSearch ? { [searchBy]: trimmedSearch } : {}),
           page,
           limit: LIMIT,
           nip_type: nipTypeForApi,
@@ -346,7 +347,7 @@ const NIPScreen = ({ navigation }) => {
         }
       }
     },
-    [activeQueryKey, debouncedSearchQuery, loanTypeTab, nipTypeTab, registerDayFilter, t],
+    [activeQueryKey, debouncedSearchQuery, loanTypeTab, nipTypeTab, registerDayFilter, searchBy, t],
   );
   fetchNIPLoansRef.current = fetchNIPLoans;
 
@@ -370,7 +371,7 @@ const NIPScreen = ({ navigation }) => {
     loadMoreLockRef.current = false;
     setPagination({ currentPage: 1, hasNextPage: false, totalPages: 1 });
     void fetchNIPLoansRef.current(1, false);
-  }, [nipTypeTab, loanTypeTab, debouncedSearchQuery, registerDayFilter]);
+  }, [nipTypeTab, loanTypeTab, searchBy, debouncedSearchQuery, registerDayFilter]);
 
   useFocusEffect(
     useCallback(() => {
@@ -612,8 +613,16 @@ const NIPScreen = ({ navigation }) => {
             <Text style={styles.headerMetaText} numberOfLines={1}>
               {item?.branchName ?? "—"} - {item?.loanPeriod ?? item?.loan_period ?? "—"}/
               {item?.loanTypeName ?? item?.loan_type_name ?? "—"}
-              {(item?.customerRegisteredDay ?? item?.customer_registered_day)
-                ? ` - ${item?.customerRegisteredDay ?? item?.customer_registered_day}`
+              {(item?.customerRegisteredDay ??
+                item?.customer_registered_day ??
+                item?.registered_day ??
+                item?.register_day)
+                ? ` - ${
+                    item?.customerRegisteredDay ??
+                    item?.customer_registered_day ??
+                    item?.registered_day ??
+                    item?.register_day
+                  }`
                 : ""}
             </Text>
           </View>
@@ -628,22 +637,29 @@ const NIPScreen = ({ navigation }) => {
               value: formatCurrency(item?.loanAmount),
               valueStyle: styles.nipCardValueAmount,
             },
-            {
-              label: t("loan.interestAmount"),
-              value: formatAmountOrDash(item?.intrestAmount ?? item?.intrest_amount),
-            },
+            ...((item?.approvedAmount ?? item?.approved_amount) != null &&
+            (item?.approvedAmount ?? item?.approved_amount) !== ""
+              ? [
+                  {
+                    label: t("loan.approved"),
+                    value: formatCurrency(
+                      item?.approvedAmount ?? item?.approved_amount,
+                    ),
+                  },
+                ]
+              : []),
             {
               label: t("loan.processingFees"),
-              value: formatAmountOrDash(item?.processingFees ?? item?.processing_fees),
+              value: formatAmountOrDash(
+                item?.processingFees ?? item?.processing_fees,
+              ),
             },
-            ...(item?.balanceAmount != null && item?.balanceAmount !== ""
-              ? [
-                {
-                  label: t("loan.balance"),
-                  value: formatCurrency(item?.balanceAmount),
-                },
-              ]
-              : []),
+            {
+              label: t("loan.interestAmount"),
+              value: formatAmountOrDash(
+                item?.intrestAmount ?? item?.intrest_amount,
+              ),
+            },
             /* Loan due status row hidden
             {
               label: t("loan.loanDueStatus"),
@@ -652,9 +668,19 @@ const NIPScreen = ({ navigation }) => {
             */
             {
               label: t("nip.amountPaid"),
-              value: formatAmountOrDash(item?.nipPaidTotal ?? item?.total_amount_paid),
+              value: formatAmountOrDash(
+                item?.nipPaidTotal ?? item?.total_amount_paid,
+              ),
               valueStyle: styles.nipCardValuePaidTotal,
             },
+            ...(item?.balanceAmount != null && item?.balanceAmount !== ""
+              ? [
+                  {
+                    label: t("loan.balanceAmount"),
+                    value: formatCurrency(item?.balanceAmount),
+                  },
+                ]
+              : []),
           ].map((field, index, fields) => (
             <View
               key={field.label}
@@ -797,50 +823,29 @@ const NIPScreen = ({ navigation }) => {
         searchExpandedContent={
           headerSearchOpen ? (
             <View style={styles.headerExpandedWithCalendar}>
-              <View style={styles.headerSearchRow}>
-                <Ionicons
-                  name="search"
-                  size={18}
-                  color={COLORS.primary}
-                  style={styles.headerSearchIcon}
-                />
-                <View style={styles.headerSearchInputWrap}>
-                  <TextInput
-                    ref={headerSearchInputRef}
-                    style={[
-                      styles.headerSearchInput,
-                      styles.headerSearchInputSized,
-                    ]}
-                    placeholder={t("nip.searchPlaceholder")}
-                    placeholderTextColor={COLORS.text.tertiary}
-                    value={searchQuery}
-                    onChangeText={setSearchQuery}
-                    returnKeyType="search"
-                    onSubmitEditing={Keyboard.dismiss}
-                    multiline={false}
-                    numberOfLines={1}
-                    scrollEnabled
-                    underlineColorAndroid="transparent"
-                  />
-                </View>
-                <VoiceMicButton
-                  value={searchQuery}
-                  onChangeText={setSearchQuery}
-                />
-                <TouchableOpacity
-                  style={styles.headerSearchCloseBtn}
-                  onPress={closeHeaderSearch}
-                  hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                  accessibilityRole="button"
-                  accessibilityLabel={t("common.close")}
-                >
-                  <Ionicons
-                    name="close"
-                    size={22}
-                    color={COLORS.text.secondary}
-                  />
-                </TouchableOpacity>
-              </View>
+              <SearchByInput
+                inHeader
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                searchBy={searchBy}
+                onSearchByChange={setSearchBy}
+                onSubmitEditing={Keyboard.dismiss}
+                trailingContent={
+                  <TouchableOpacity
+                    style={styles.headerSearchCloseBtn}
+                    onPress={closeHeaderSearch}
+                    hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={t("common.close")}
+                  >
+                    <Ionicons
+                      name="close"
+                      size={22}
+                      color={COLORS.text.secondary}
+                    />
+                  </TouchableOpacity>
+                }
+              />
               <View ref={calendarIconRef} collapsable={false}>
                 <TouchableOpacity
                   style={styles.headerSearchIconButton}

@@ -24,10 +24,12 @@ import { apiServices } from '../../api/services/apiServices';
 import AadharImageField from '../../components/common/AadharImageField';
 import FormPicker from '../../components/common/FormPicker';
 import Header from '../../components/common/Header';
+import HeaderDayFilter from '../../components/common/HeaderDayFilter';
 import Input from '../../components/common/Input';
 import ListLoadError from '../../components/common/ListLoadError';
 import PaginationListFooter from '../../components/common/PaginationListFooter';
 import ProfileImage from '../../components/common/ProfileImage';
+import SearchByInput from '../../components/common/SearchByInput';
 import VoiceMicButton from '../../components/common/VoiceMicButton';
 import { COLORS, SIZES } from '../../constants/theme';
 import { DEBOUNCE_MS_DEFAULT, useDebouncedValue } from '../../hooks/useDebouncedValue';
@@ -154,6 +156,7 @@ const IntermediateIncomeScreen = ({ navigation }) => {
   const { t, language } = useLanguage();
   const insets = useSafeAreaInsets();
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchBy, setSearchBy] = useState('customer_no');
   const [registerDayFilter, setRegisterDayFilter] = useState(() => getRegisterDayNameFromDate());
   const debouncedSearchQuery = useDebouncedValue(searchQuery, DEBOUNCE_MS_DEFAULT);
   const [list, setList] = useState([]);
@@ -242,7 +245,7 @@ const IntermediateIncomeScreen = ({ navigation }) => {
   })();
   const isWeeklyLoanType = String(selectedLoanTypeLabel).toLowerCase() === 'weekly';
   const [loadedQueryKey, setLoadedQueryKey] = useState(null);
-  const activeQueryKey = `${registerDayFilter}|${String(debouncedSearchQuery || '').trim()}`;
+  const activeQueryKey = `${registerDayFilter}|${searchBy}|${String(debouncedSearchQuery || '').trim()}`;
   const isSearchPending =
     String(searchQuery).trim() !== String(debouncedSearchQuery || '').trim();
   const showListLoader =
@@ -250,11 +253,14 @@ const IntermediateIncomeScreen = ({ navigation }) => {
     isSearchPending ||
     (!refreshing && loadedQueryKey !== activeQueryKey);
 
-  const buildSearchParams = useCallback((query) => {
-    const trimmed = (query || '').trim();
-    if (!trimmed) return {};
-    return { search: trimmed };
-  }, []);
+  const buildSearchParams = useCallback(
+    (query) => {
+      const trimmed = (query || '').trim();
+      if (!trimmed) return {};
+      return { [searchBy]: trimmed };
+    },
+    [searchBy],
+  );
 
   const fetchList = useCallback(async (page = 1, append = false, skipPageLoader = false) => {
     const isPageOne = page === 1 && !append;
@@ -335,7 +341,7 @@ const IntermediateIncomeScreen = ({ navigation }) => {
     setLoadingMore(false);
     loadMoreLockRef.current = false;
     setPagination({ currentPage: 1, hasNextPage: false, totalPages: 1, totalRecords: 0 });
-  }, [registerDayFilter, debouncedSearchQuery]);
+  }, [registerDayFilter, searchBy, debouncedSearchQuery]);
 
   useEffect(() => {
     fetchList(1, false);
@@ -558,6 +564,12 @@ const IntermediateIncomeScreen = ({ navigation }) => {
     return Object.keys(errors).length === 0;
   };
 
+  useEffect(() => {
+    if (!aadharCheckLoading && paymentErrors.aadharImage === t('common.loading')) {
+      setPaymentErrors((prev) => ({ ...prev, aadharImage: '' }));
+    }
+  }, [aadharCheckLoading, paymentErrors.aadharImage, t]);
+
   const openRenewalForm = (collection) => {
     setRenewalCollection(collection);
     setRenewalErrors({});
@@ -713,9 +725,31 @@ const IntermediateIncomeScreen = ({ navigation }) => {
   const handleRenewalLoanAmountChange = (text) => {
     const digitsOnly = String(text ?? '').replace(/[^0-9]/g, '');
     setLoanAmount(digitsOnly);
-    if (renewalErrors.loanAmount) {
-      setRenewalErrors((prev) => ({ ...prev, loanAmount: null }));
-    }
+    setRenewalErrors((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      if (prev.loanAmount && parseFloat(digitsOnly) > 0) {
+        next.loanAmount = null;
+        changed = true;
+      }
+      if (
+        prev.aathayamAmount &&
+        String(aathayamAmount ?? '').trim() !== '' &&
+        !exceedsAmountLimit(aathayamAmount, digitsOnly)
+      ) {
+        next.aathayamAmount = null;
+        changed = true;
+      }
+      if (
+        prev.magimaiAmount &&
+        String(magimaiAmount ?? '').trim() !== '' &&
+        !exceedsAmountLimit(magimaiAmount, digitsOnly)
+      ) {
+        next.magimaiAmount = null;
+        changed = true;
+      }
+      return changed ? next : prev;
+    });
   };
 
   const handleRenewalFeeChange = (setter, errorKey) => (text) => {
@@ -748,11 +782,15 @@ const IntermediateIncomeScreen = ({ navigation }) => {
     }
     if (String(aathayamAmount).trim() === '') {
       errors.aathayamAmount = t('customer.aathayamRequired');
+    } else if (Number.isNaN(parseFloat(aathayamAmount)) || parseFloat(aathayamAmount) < 0) {
+      errors.aathayamAmount = t('customer.amountInvalidNonNegative');
     } else if (exceedsAmountLimit(aathayamAmount, loanAmount)) {
       errors.aathayamAmount = t('validation.amountExceed', { max: formatCurrency(loanAmount) });
     }
     if (String(magimaiAmount).trim() === '') {
       errors.magimaiAmount = t('customer.magimaiRequired');
+    } else if (Number.isNaN(parseFloat(magimaiAmount)) || parseFloat(magimaiAmount) < 0) {
+      errors.magimaiAmount = t('customer.amountInvalidNonNegative');
     } else if (exceedsAmountLimit(magimaiAmount, loanAmount)) {
       errors.magimaiAmount = t('validation.amountExceed', { max: formatCurrency(loanAmount) });
     }
@@ -842,6 +880,13 @@ const IntermediateIncomeScreen = ({ navigation }) => {
                 <View style={styles.loanTypePill}>
                   <Text style={styles.loanTypePillText} numberOfLines={1}>
                     {collection.loanTypeName}
+                  </Text>
+                </View>
+              ) : null}
+              {collection.registerDay ? (
+                <View style={styles.registerDayPill}>
+                  <Text style={styles.registerDayPillText} numberOfLines={1}>
+                    {collection.registerDay}
                   </Text>
                 </View>
               ) : null}
@@ -955,7 +1000,12 @@ const IntermediateIncomeScreen = ({ navigation }) => {
             ref={loanPeriodRef}
             label={`${t('customer.loanPeriod')} (${periodUnit})`}
             value={loanPeriod}
-            onChangeText={setLoanPeriod}
+            onChangeText={(text) => {
+              setLoanPeriod(text);
+              if (renewalErrors.loanPeriod && parseInt(text, 10) > 0) {
+                setRenewalErrors((prev) => ({ ...prev, loanPeriod: null }));
+              }
+            }}
             placeholder={t('customer.enterLoanPeriod')}
             keyboardType="numeric"
             error={renewalErrors.loanPeriod}
@@ -1059,6 +1109,9 @@ const IntermediateIncomeScreen = ({ navigation }) => {
               value={renewalDay}
               onValueChange={(value) => {
                 setRenewalDay(value);
+                if (renewalErrors.renewalDay && value) {
+                  setRenewalErrors((prev) => ({ ...prev, renewalDay: null }));
+                }
                 navOpenedRef.current = null;
               }}
               items={registerDayOptions}
@@ -1092,42 +1145,23 @@ const IntermediateIncomeScreen = ({ navigation }) => {
         title={t('intermediateIncome.title')}
         showBackButton
         onBackPress={() => safeGoBack(navigation)}
+        rightComponent={
+          <HeaderDayFilter
+            value={registerDayFilter}
+            onValueChange={setRegisterDayFilter}
+            options={registerDayOptions}
+          />
+        }
       />
 
       <View style={styles.searchSection}>
-        <View style={styles.searchRow}>
-          <View style={styles.searchInputWrapper}>
-            <Ionicons name="search" size={20} color={COLORS.primary} style={styles.searchIcon} />
-            <TextInput
-              style={styles.searchInput}
-              placeholder={t('intermediateIncome.searchPlaceholder')}
-              placeholderTextColor={COLORS.text.secondary}
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              returnKeyType="search"
-              onSubmitEditing={() => Keyboard.dismiss()}
-            />
-            <VoiceMicButton value={searchQuery} onChangeText={setSearchQuery} />
-            {searchQuery.length > 0 ? (
-              <TouchableOpacity style={styles.clearButton} onPress={() => setSearchQuery('')}>
-                <Ionicons name="close-circle" size={16} color={COLORS.text.secondary} />
-              </TouchableOpacity>
-            ) : null}
-          </View>
-          <View style={styles.dayFilterWrapper}>
-            <FormPicker
-              value={registerDayFilter}
-              onValueChange={setRegisterDayFilter}
-              items={registerDayOptions}
-              placeholder={t('customer.registerDay')}
-              modalTitle={t('customer.registerDay')}
-              compact
-              compactUseFullLabel
-              fitSheetToContent
-              style={styles.dayFilterPicker}
-            />
-          </View>
-        </View>
+        <SearchByInput
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          searchBy={searchBy}
+          onSearchByChange={setSearchBy}
+          onSubmitEditing={() => Keyboard.dismiss()}
+        />
       </View>
 
       {showListLoader ? (
@@ -1554,6 +1588,18 @@ const styles = StyleSheet.create({
     fontSize: SIZES.body5,
     fontWeight: '400',
     color: COLORS.primary,
+  },
+  registerDayPill: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  registerDayPillText: {
+    fontSize: SIZES.body5,
+    fontWeight: '500',
+    color: '#475569',
   },
   headerMetaRow: {
     flexDirection: 'row',

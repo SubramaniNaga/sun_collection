@@ -67,11 +67,7 @@ const Header = ({
             >
               {title}
             </MarqueeText>
-            {rightComponent ? (
-              rightComponent
-            ) : (
-              <View style={styles.headerPlaceholder} />
-            )}
+            {rightComponent || null}
           </>
         )}
       </View>
@@ -106,21 +102,26 @@ const styles = StyleSheet.create({
     minWidth: 0,
     justifyContent: 'center',
     overflow: 'hidden',
+    marginLeft: SIZES.base / 2,
+    marginRight: SIZES.base,
   },
   headerTitle: {
     fontSize: SIZES.h3,
     fontWeight: '600',
     color: COLORS.white,
+    textAlign: 'left',
   },
   headerTitleCompactContainer: {
     flexShrink: 0,
     maxWidth: 72,
+    marginLeft: SIZES.base / 2,
     marginRight: SIZES.base,
   },
   headerTitleCompact: {
     fontSize: SIZES.h4,
     fontWeight: '600',
     color: COLORS.white,
+    textAlign: 'left',
   },
   headerInlineFill: {
     flex: 1,

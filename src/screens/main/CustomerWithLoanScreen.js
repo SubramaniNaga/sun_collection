@@ -16,6 +16,7 @@ import Header from '../../components/common/Header';
 import ImagePreviewModal from '../../components/common/ImagePreviewModal';
 import ImageProcessingLoader from '../../components/common/ImageProcessingLoader';
 import Input from '../../components/common/Input';
+import SearchByInput from '../../components/common/SearchByInput';
 import VoiceMicButton from '../../components/common/VoiceMicButton';
 import { applyCalendarTimezoneFromResponse } from '../../config/appToggles';
 import { COLORS, SIZES } from '../../constants/theme';
@@ -54,6 +55,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
   // New vs Existing
   const [customerType, setCustomerType] = useState('New');
   const [existingSearch, setExistingSearch] = useState('');
+  const [searchBy, setSearchBy] = useState('customer_no');
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchResult, setSearchResult] = useState(null);
   const [searchError, setSearchError] = useState(null);
@@ -466,7 +468,9 @@ const CustomerWithLoanScreen = ({ navigation }) => {
       // }
       // const lineId = '22';
       const lineId = await AsyncStorage.getItem('lineId');
-      const filters = {};
+      const filters = {
+        [searchBy]: q,
+      };
       if (loanTypeId) {
         filters.loan_type = String(loanTypeId);
       }
@@ -515,7 +519,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
         setSearchLoading(false);
       }
     }
-  }, [existingSearch, loanTypeId, registerDay, resetExistingLoanEntryFields, checkAadharStatus, t]);
+  }, [existingSearch, searchBy, loanTypeId, registerDay, resetExistingLoanEntryFields, checkAadharStatus, t]);
 
   useEffect(() => {
     if (customerType !== 'Existing') return;
@@ -535,7 +539,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
     setSearchLoading(true);
     searchDebounceRef.current = setTimeout(() => runCustomerSearch(q), DEBOUNCE_MS_DEFAULT);
     return () => { if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current); };
-  }, [customerType, existingSearch, loanTypeId, registerDay, runCustomerSearch]);
+  }, [customerType, existingSearch, searchBy, loanTypeId, registerDay, runCustomerSearch]);
 
   const searchResults = useMemo(
     () => (Array.isArray(searchResult) ? searchResult : searchResult ? [searchResult] : []),
@@ -585,6 +589,12 @@ const CustomerWithLoanScreen = ({ navigation }) => {
     addressProof,
     existingSearch,
   };
+
+  useEffect(() => {
+    if (!aadharCheckLoading && errors.aadharImage === t('common.loading')) {
+      setErrors((prev) => ({ ...prev, aadharImage: null }));
+    }
+  }, [aadharCheckLoading, errors.aadharImage, t]);
 
   useEffect(() => {
     if (!isWeeklyLoanType) {
@@ -918,7 +928,31 @@ const CustomerWithLoanScreen = ({ navigation }) => {
           const handleLoanAmountChange = (text) => {
             const digitsOnly = String(text ?? '').replace(/[^0-9]/g, '');
             setLoanAmount(digitsOnly);
-            if (errors.loanAmount) setErrors((prev) => ({ ...prev, loanAmount: null }));
+            setErrors((prev) => {
+              let changed = false;
+              const next = { ...prev };
+              if (prev.loanAmount && parseFloat(digitsOnly) > 0) {
+                next.loanAmount = null;
+                changed = true;
+              }
+              if (
+                prev.aathayamAmount &&
+                String(aathayamAmount ?? '').trim() !== '' &&
+                !exceedsAmountLimit(aathayamAmount, digitsOnly)
+              ) {
+                next.aathayamAmount = null;
+                changed = true;
+              }
+              if (
+                prev.magimaiAmount &&
+                String(magimaiAmount ?? '').trim() !== '' &&
+                !exceedsAmountLimit(magimaiAmount, digitsOnly)
+              ) {
+                next.magimaiAmount = null;
+                changed = true;
+              }
+              return changed ? next : prev;
+            });
           };
 
           const handleFeeAmountChange = (setter, errorKey) => (text) => {
@@ -936,12 +970,16 @@ const CustomerWithLoanScreen = ({ navigation }) => {
             validatePhoneFields(newErrors);
             if (!loanAmount.trim() || parseFloat(loanAmount) <= 0) newErrors.loanAmount = t('customer.loanAmountRequired');
             if (!String(magimaiAmount ?? '').trim()) {
-              newErrors.magimaiAmount = t('customer.amountInvalidNonNegative') || 'Required';
+              newErrors.magimaiAmount = t('customer.magimaiRequired');
+            } else if (Number.isNaN(parseFloat(magimaiAmount)) || parseFloat(magimaiAmount) < 0) {
+              newErrors.magimaiAmount = t('customer.amountInvalidNonNegative');
             } else if (exceedsAmountLimit(magimaiAmount, loanAmount)) {
               newErrors.magimaiAmount = t('validation.amountExceed', { max: formatCurrency(loanAmount) });
             }
             if (!String(aathayamAmount ?? '').trim()) {
-              newErrors.aathayamAmount = t('customer.amountInvalidNonNegative') || 'Required';
+              newErrors.aathayamAmount = t('customer.aathayamRequired');
+            } else if (Number.isNaN(parseFloat(aathayamAmount)) || parseFloat(aathayamAmount) < 0) {
+              newErrors.aathayamAmount = t('customer.amountInvalidNonNegative');
             } else if (exceedsAmountLimit(aathayamAmount, loanAmount)) {
               newErrors.aathayamAmount = t('validation.amountExceed', { max: formatCurrency(loanAmount) });
             }
@@ -957,7 +995,7 @@ const CustomerWithLoanScreen = ({ navigation }) => {
             }
             if (!customerPhoto) newErrors.customerPhoto = t('customer.imageRequired');
             if (!addressProof) newErrors.addressProof = t('customer.imageRequired');
-            setErrors((prev) => ({ ...prev, ...newErrors }));
+            setErrors(newErrors);
             const isValid = Object.keys(newErrors).length === 0;
             if (!isValid) {
               dismissKeyboard();
@@ -1031,9 +1069,16 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                 }
                 const image = await pickFromCamera();
                 if (image) {
-                  if (type === 'aadhar') setAadharImage(image);
-                  else if (type === 'customer') setCustomerPhoto(image);
-                  else if (type === 'address') setAddressProof(image);
+                  if (type === 'aadhar') {
+                    setAadharImage(image);
+                    setErrors((prev) => (prev.aadharImage ? { ...prev, aadharImage: null } : prev));
+                  } else if (type === 'customer') {
+                    setCustomerPhoto(image);
+                    setErrors((prev) => (prev.customerPhoto ? { ...prev, customerPhoto: null } : prev));
+                  } else if (type === 'address') {
+                    setAddressProof(image);
+                    setErrors((prev) => (prev.addressProof ? { ...prev, addressProof: null } : prev));
+                  }
                   const navStep = type === 'aadhar' ? 'aadhar' : type === 'customer' ? 'customerPhoto' : 'addressProof';
                   continueIfOpenedByNav(navStep);
                 } else if (navOpenedRef.current === (type === 'aadhar' ? 'aadhar' : type === 'customer' ? 'customerPhoto' : 'addressProof')) {
@@ -1047,9 +1092,16 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                 }
                 const image = await pickFromLibrary();
                 if (image) {
-                  if (type === 'aadhar') setAadharImage(image);
-                  else if (type === 'customer') setCustomerPhoto(image);
-                  else if (type === 'address') setAddressProof(image);
+                  if (type === 'aadhar') {
+                    setAadharImage(image);
+                    setErrors((prev) => (prev.aadharImage ? { ...prev, aadharImage: null } : prev));
+                  } else if (type === 'customer') {
+                    setCustomerPhoto(image);
+                    setErrors((prev) => (prev.customerPhoto ? { ...prev, customerPhoto: null } : prev));
+                  } else if (type === 'address') {
+                    setAddressProof(image);
+                    setErrors((prev) => (prev.addressProof ? { ...prev, addressProof: null } : prev));
+                  }
                 }
               }
             } catch (error) {
@@ -1492,7 +1544,12 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                         ref={loanPeriodRef}
                         label={`${t('customer.loanPeriod')} (${periodUnit})`}
                         value={loanPeriod}
-                        onChangeText={setLoanPeriod}
+                        onChangeText={(text) => {
+                          setLoanPeriod(text);
+                          if (errors.loanPeriod && parseInt(text, 10) > 0) {
+                            setErrors((prev) => ({ ...prev, loanPeriod: null }));
+                          }
+                        }}
                         onFocus={handleFieldFocus('loanPeriod', loanPeriodRef)}
                         placeholder={language === 'en' ? 'Enter period' : 'காலத்தை உள்ளிடவும்'}
                         placeholderTextColor={COLORS.text.tertiary}
@@ -1514,6 +1571,9 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                           value={registerDay}
                           onValueChange={(value) => {
                             setRegisterDay(value);
+                            if (errors.registerDay && value) {
+                              setErrors((prev) => ({ ...prev, registerDay: null }));
+                            }
                             continueIfOpenedByNav('registerDay');
                           }}
                           items={loanDayOptions}
@@ -1532,7 +1592,12 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                         ref={nameRef}
                         label={t('customer.customerName')}
                         value={customerName}
-                        onChangeText={setCustomerName}
+                        onChangeText={(text) => {
+                          setCustomerName(text);
+                          if (errors.customerName && String(text || '').trim()) {
+                            setErrors((prev) => ({ ...prev, customerName: null }));
+                          }
+                        }}
                         onFocus={handleFieldFocus('name', nameRef)}
                         placeholder={language === 'en' ? 'Full name' : 'முழு பெயர்'}
                         error={errors.customerName}
@@ -1549,7 +1614,12 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                         ref={addressRef}
                         label={t('customer.customerAddress')}
                         value={customerAddress}
-                        onChangeText={setCustomerAddress}
+                        onChangeText={(text) => {
+                          setCustomerAddress(text);
+                          if (errors.customerAddress && String(text || '').trim()) {
+                            setErrors((prev) => ({ ...prev, customerAddress: null }));
+                          }
+                        }}
                         onFocus={handleFieldFocus('address', addressRef)}
                         placeholder={language === 'en' ? 'Full address' : 'முழு முகவரி'}
                         multiline
@@ -1693,6 +1763,9 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                             value={registerDay}
                             onValueChange={(value) => {
                               setRegisterDay(value);
+                              if (errors.registerDay && value) {
+                                setErrors((prev) => ({ ...prev, registerDay: null }));
+                              }
                               continueIfOpenedByNav('registerDay');
                             }}
                             items={loanDayOptions}
@@ -1711,25 +1784,27 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                         {t('customer.searchCustomer')}
                         <Text style={styles.labelRequiredMark}> *</Text>
                       </Text>
-                      <View style={styles.searchInputWrap}>
-                        <Ionicons name="search" size={20} color={COLORS.text.tertiary} style={styles.searchIcon} />
-                        <TextInput
-                          ref={existingSearchRef}
-                          style={styles.searchInput}
-                          placeholder={language === 'en' ? 'Enter phone number to search' : t('customer.enterPhoneToSearch')}
-                          placeholderTextColor={COLORS.text.tertiary}
-                          value={existingSearch}
-                          onChangeText={setExistingSearch}
-                          onFocus={handleFieldFocus('search', existingSearchRef)}
-                          autoCapitalize="none"
-                          autoCorrect={false}
-                          returnKeyType="search"
-                          blurOnSubmit={false}
-                        />
-                        <VoiceMicButton value={existingSearch} onChangeText={setExistingSearch} />
-                        {searchLoading && <ActivityIndicator size="small" color={COLORS.primary} style={styles.searchLoader} />}
-                      </View>
-                      {searchError && <Text style={styles.searchErrorText}>{searchError}</Text>}
+                      <SearchByInput
+                        inputRef={existingSearchRef}
+                        value={existingSearch}
+                        onChangeText={setExistingSearch}
+                        searchBy={searchBy}
+                        onSearchByChange={setSearchBy}
+                        onFocus={handleFieldFocus('search', existingSearchRef)}
+                        onSubmitEditing={dismissKeyboard}
+                        containerStyle={styles.existingSearchByContainer}
+                      />
+                      {searchLoading && (
+                        <View style={styles.existingSearchLoadingRow}>
+                          <ActivityIndicator size="small" color={COLORS.primary} />
+                          <Text style={styles.existingSearchLoadingText}>
+                            {t('common.loading')}
+                          </Text>
+                        </View>
+                      )}
+                      {searchError && !searchLoading && (
+                        <Text style={styles.searchErrorText}>{searchError}</Text>
+                      )}
                     </View>
 
                     {searchResults.length > 0 &&
@@ -1784,6 +1859,9 @@ const CustomerWithLoanScreen = ({ navigation }) => {
                             <Text style={styles.existingResultMeta}>
                               {t('customer.no')} {item.customer_no ?? '—'} ·{' '}
                               {item.customer_phone ?? '—'}
+                              {(item.customer_registered_day ?? item.registered_day ?? item.register_day)
+                                ? ` · ${item.customer_registered_day ?? item.registered_day ?? item.register_day}`
+                                : ''}
                             </Text>
 
                             {item.customer_address ? (
@@ -2073,6 +2151,21 @@ const CustomerWithLoanScreen = ({ navigation }) => {
             fontWeight: '600', // Added font weight for emphasis
             color: COLORS.primary,
             marginBottom: SIZES.base,
+          },
+          existingSearchByContainer: {
+            backgroundColor: COLORS.white,
+            marginBottom: SIZES.base,
+          },
+          existingSearchLoadingRow: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 8,
+            paddingVertical: SIZES.base,
+          },
+          existingSearchLoadingText: {
+            fontSize: SIZES.body3,
+            color: COLORS.text.secondary,
           },
           searchInputWrap: {
             flexDirection: 'row',
